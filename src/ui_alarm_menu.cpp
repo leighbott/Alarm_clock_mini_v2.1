@@ -17,7 +17,7 @@ static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
 
-static constexpr uint8_t FIELD_COUNT = 15;
+static constexpr uint8_t FIELD_COUNT = 14;
 static constexpr uint8_t VISIBLE_COLS = 5;
 static constexpr uint8_t LEVEL_COUNT = (FIELD_COUNT + VISIBLE_COLS - 1) / VISIBLE_COLS;
 static constexpr uint8_t REPEAT_ONCE = 0x80;
@@ -38,9 +38,11 @@ static constexpr uint8_t BROWSER_VISIBLE_ROWS = 5;
 static constexpr uint32_t PREVIEW_TIMEOUT_MS = 2000;
 
 enum class AlarmField : uint8_t {
-    ENABLED = 0,
-    HOUR,
-    MINUTE,
+    PROFILE1 = 0,
+    PROFILE2,
+    PROFILE3,
+    PROFILE4,
+    PROFILE5,
     SOUND,
     END_VOL,
     END_SUN,
@@ -50,15 +52,9 @@ enum class AlarmField : uint8_t {
     SNOOZE_DURATION,
     HOLD_TO_DISMISS,
     REPEAT,
-    PROFILE1,
-    PROFILE2,
-    PROFILE3,
 };
 
 struct UiAlarmState {
-    bool enabled;
-    uint8_t hour;
-    uint8_t minute;
     uint8_t end_vol_pct;
     uint8_t end_sun_pct;
     uint8_t vol_ramp_min;
@@ -152,7 +148,7 @@ static uint32_t g_last_end_vol_beep_ms = 0;
 static constexpr uint32_t END_VOL_BEEP_MIN_INTERVAL_MS = 200;
 
 static UiAlarmState g_state = {
-    false, 7, 0, 80, 78, 5, 20, true, 9, 3, REPEAT_ONCE, "/test.mp3", AlarmField::ENABLED
+    80, 78, 5, 20, true, 9, 3, REPEAT_ONCE, "/test.mp3", AlarmField::PROFILE1
 };
 
 static uint8_t g_window_start = 0;
@@ -474,8 +470,6 @@ static void stop_realtime_preview() {
 }
 
 static void clamp_state() {
-    g_state.hour = clamp_u8(g_state.hour, 0, 23);
-    g_state.minute = clamp_u8(g_state.minute, 0, 59);
     g_state.end_vol_pct = clamp_u8(g_state.end_vol_pct, 0, 100);
     g_state.end_sun_pct = clamp_u8(g_state.end_sun_pct, 0, 100);
     g_state.vol_ramp_min = clamp_u8(g_state.vol_ramp_min, 0, 30);
@@ -502,10 +496,9 @@ static void repeat_mask_normalize() {
 
 static const char *field_title(uint8_t idx) {
     static const char *titles[FIELD_COUNT] = {
-        "Alarm", "Hour", "Minute", "Sound",
+        "Alarm 1", "Alarm 2", "Alarm 3", "Alarm 4", "Alarm 5", "Sound",
         "End\nVol lvl", "End\nSun lvl", "Vol\nRamp", "Sun\nRamp",
-        "Snooze", "Snooze\nDuration", "Hold to\nDismiss", "Repeat",
-        "Alarm 1", "Alarm 2", "Alarm 3"
+        "Snooze", "Snooze\nDuration", "Hold to\nDismiss", "Repeat"
     };
     return titles[idx];
 }
@@ -515,9 +508,7 @@ static lv_color_t toggle_color(bool on) {
 }
 
 static bool field_uses_arc(AlarmField field) {
-    return field == AlarmField::HOUR ||
-           field == AlarmField::MINUTE ||
-           field == AlarmField::END_VOL ||
+    return field == AlarmField::END_VOL ||
            field == AlarmField::END_SUN;
 }
 
@@ -535,7 +526,7 @@ static uint8_t repeat_slot_to_day_bit(uint8_t slot) {
 }
 
 static bool field_is_profile(uint8_t idx) {
-    return idx >= (uint8_t)AlarmField::PROFILE1 && idx <= (uint8_t)AlarmField::PROFILE3;
+    return idx >= (uint8_t)AlarmField::PROFILE1 && idx <= (uint8_t)AlarmField::PROFILE5;
 }
 
 static void field_value_text(uint8_t idx, char *buf, size_t len, lv_color_t &color) {
@@ -546,20 +537,11 @@ static void field_value_text(uint8_t idx, char *buf, size_t len, lv_color_t &col
         const AppSettings &s = storage_manager_get();
         std::snprintf(buf, len, "%s\n%02u:%02u", s.alarm_profiles[p].name,
                       (unsigned)s.alarm_profiles[p].hour, (unsigned)s.alarm_profiles[p].minute);
-        if (s.active_profile == p + 1) color = lv_color_make(0x6D, 0xFF, 0x8A);
+        if (s.alarm_profiles[p].enabled) color = lv_color_make(0x6D, 0xFF, 0x8A);
         return;
     }
 
     switch ((AlarmField)idx) {
-        case AlarmField::ENABLED:
-            std::snprintf(buf, len, "%s", g_state.enabled ? "ON" : "OFF");
-            break;
-        case AlarmField::HOUR:
-            std::snprintf(buf, len, "%02u", (unsigned)g_state.hour);
-            break;
-        case AlarmField::MINUTE:
-            std::snprintf(buf, len, "%02u", (unsigned)g_state.minute);
-            break;
         case AlarmField::SOUND:
             basename_without_extension(g_state.sound_path, buf, len);
             color = lv_color_make(0x6D, 0xC4, 0xFF);
@@ -670,12 +652,6 @@ static void toggle_repeat_focus() {
 
 static void save_state() {
     AppSettings &s = storage_manager_get();
-    if (g_state.hour != s.alarm_hour || g_state.minute != s.alarm_minute) {
-        s.active_profile = 0;
-    }
-    s.alarm_enabled = g_state.enabled;
-    s.alarm_hour = g_state.hour;
-    s.alarm_minute = g_state.minute;
     s.alarm_volume = g_state.end_vol_pct;
     s.alarm_end_brightness = percent_to_raw(g_state.end_sun_pct);
     s.alarm_vol_ramp_min = g_state.vol_ramp_min;
@@ -697,15 +673,6 @@ static void adjust_selected_field(int32_t delta) {
     if (field_is_profile((uint8_t)g_state.selected)) return;
 
     switch (g_state.selected) {
-        case AlarmField::ENABLED:
-            g_state.enabled = (delta > 0);
-            break;
-        case AlarmField::HOUR:
-            g_state.hour = wrap_u8(g_state.hour, delta, 0, 23);
-            break;
-        case AlarmField::MINUTE:
-            g_state.minute = wrap_u8(g_state.minute, delta, 0, 59);
-            break;
         case AlarmField::SOUND:
             break;
         case AlarmField::END_VOL: {
@@ -792,8 +759,8 @@ static void render_fields() {
         lv_obj_set_style_bg_opa(g_value_widgets[slot], LV_OPA_COVER, LV_PART_MAIN);
 
         lv_color_t shell_color = lv_color_make(0x16, 0x16, 0x16);
-        if (field == AlarmField::ENABLED) {
-            shell_color = toggle_color(g_state.enabled);
+        if (field_is_profile(idx) && storage_manager_get().alarm_profiles[idx].enabled) {
+            shell_color = lv_color_make(0x00, 0x72, 0x2B);
         } else if (field == AlarmField::SNOOZE) {
             shell_color = toggle_color(g_state.snooze_enabled);
         }
@@ -809,20 +776,6 @@ static void render_fields() {
             int32_t arc_value = 0;
 
             switch (field) {
-                case AlarmField::HOUR:
-                    arc_min = 0;
-                    arc_max = 12;
-                    arc_value = (int32_t)(g_state.hour % 12);
-                    lv_arc_set_rotation(g_value_arcs[slot], 270);
-                    std::snprintf(value, sizeof(value), "%02u", (unsigned)g_state.hour);
-                    break;
-                case AlarmField::MINUTE:
-                    arc_min = 0;
-                    arc_max = 59;
-                    arc_value = g_state.minute;
-                    lv_arc_set_rotation(g_value_arcs[slot], 270);
-                    std::snprintf(value, sizeof(value), "%02u", (unsigned)g_state.minute);
-                    break;
                 case AlarmField::END_VOL:
                     arc_min = 0;
                     arc_max = 100;
@@ -1464,9 +1417,7 @@ static void close_profile_window(bool apply_changes) {
         }
         s.alarm_profiles[g_profile_idx] = g_profile_edit;
         storage_manager_save_alarm();
-        if (s.active_profile == g_profile_idx + 1) {
-            alarm_manager_validate_and_arm();
-        }
+        alarm_manager_validate_and_arm();
     }
     g_profile_open = false;
     lv_screen_load(g_screen);
@@ -1539,9 +1490,6 @@ lv_obj_t *ui_alarm_get_screen() {
 
 void ui_alarm_on_enter() {
     const AppSettings &s = storage_manager_get();
-    g_state.enabled = s.alarm_enabled;
-    g_state.hour = s.alarm_hour;
-    g_state.minute = s.alarm_minute;
     g_state.end_vol_pct = clamp_u8(s.alarm_volume, 0, 100);
     g_state.end_sun_pct = raw_to_percent(s.alarm_end_brightness);
     g_state.vol_ramp_min = (uint8_t)((s.alarm_vol_ramp_min > 30) ? 30 : s.alarm_vol_ramp_min);
@@ -1554,7 +1502,7 @@ void ui_alarm_on_enter() {
              sizeof(g_state.sound_path),
              (s.alarm_mp3[0] != '\0') ? s.alarm_mp3 : "/test.mp3");
 
-    g_state.selected = AlarmField::ENABLED;
+    g_state.selected = AlarmField::PROFILE1;
     g_window_start = 0;
     g_repeat_open = false;
     g_sound_state.open = false;

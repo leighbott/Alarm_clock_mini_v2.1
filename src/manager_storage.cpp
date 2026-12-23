@@ -11,11 +11,12 @@ static constexpr char NS[] = "alarm_clk";
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 static void load_alarm() {
-    settings.alarm_enabled       = prefs.getBool  ("alm_en",       settings.alarm_enabled);
-    settings.alarm_hour          = prefs.getUChar  ("alm_hr",       settings.alarm_hour);
-    settings.alarm_minute        = prefs.getUChar  ("alm_min",      settings.alarm_minute);
-    settings.active_profile      = prefs.getUChar  ("alm_prof",     settings.active_profile);
-    if (settings.active_profile > ALARM_PROFILE_COUNT) settings.active_profile = 0;
+    const bool legacy_alarm_enabled = prefs.getBool("alm_en", false);
+    const uint8_t legacy_alarm_hour = prefs.getUChar("alm_hr", 7) % 24;
+    const uint8_t legacy_alarm_minute = prefs.getUChar("alm_min", 0) % 60;
+    const uint8_t legacy_active_profile = prefs.getUChar("alm_prof", 0);
+    bool has_profile_enable_settings = false;
+
     for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
         char k[12];
         snprintf(k, sizeof(k), "ap%u_nm", i);
@@ -26,6 +27,18 @@ static void load_alarm() {
         settings.alarm_profiles[i].hour = prefs.getUChar(k, settings.alarm_profiles[i].hour) % 24;
         snprintf(k, sizeof(k), "ap%u_mn", i);
         settings.alarm_profiles[i].minute = prefs.getUChar(k, settings.alarm_profiles[i].minute) % 60;
+        snprintf(k, sizeof(k), "ap%u_en", i);
+        has_profile_enable_settings = has_profile_enable_settings || prefs.isKey(k);
+        settings.alarm_profiles[i].enabled = prefs.getBool(k, false);
+    }
+
+    if (!has_profile_enable_settings && legacy_alarm_enabled) {
+        const uint8_t profile = (legacy_active_profile >= 1 && legacy_active_profile <= 3)
+            ? (uint8_t)(legacy_active_profile - 1)
+            : 0;
+        settings.alarm_profiles[profile].hour = legacy_alarm_hour;
+        settings.alarm_profiles[profile].minute = legacy_alarm_minute;
+        settings.alarm_profiles[profile].enabled = true;
     }
     settings.alarm_volume        = prefs.getUChar  ("alm_vol",      settings.alarm_volume);
     settings.alarm_end_brightness= prefs.getUChar  ("alm_end_brt",  settings.alarm_end_brightness);
@@ -47,10 +60,6 @@ static void load_alarm() {
 }
 
 static void save_alarm() {
-    prefs.putBool  ("alm_en",       settings.alarm_enabled);
-    prefs.putUChar ("alm_hr",       settings.alarm_hour);
-    prefs.putUChar ("alm_min",      settings.alarm_minute);
-    prefs.putUChar ("alm_prof",     settings.active_profile);
     for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
         char k[12];
         snprintf(k, sizeof(k), "ap%u_nm", i);
@@ -59,6 +68,8 @@ static void save_alarm() {
         prefs.putUChar(k, settings.alarm_profiles[i].hour);
         snprintf(k, sizeof(k), "ap%u_mn", i);
         prefs.putUChar(k, settings.alarm_profiles[i].minute);
+        snprintf(k, sizeof(k), "ap%u_en", i);
+        prefs.putBool(k, settings.alarm_profiles[i].enabled);
     }
     prefs.putUChar ("alm_vol",      settings.alarm_volume);
     prefs.putUChar ("alm_end_brt",  settings.alarm_end_brightness);
@@ -176,14 +187,11 @@ void storage_manager_save_home_background() {
 // ── Public API ────────────────────────────────────────────────────────────────
 void storage_manager_init() {
     // Apply defaults by direct field assignment (avoids C++ constexpr char[] issues)
-    settings.alarm_enabled        = false;
-    settings.alarm_hour           = 7;
-    settings.alarm_minute         = 0;
-    settings.active_profile       = 0;
     for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
         snprintf(settings.alarm_profiles[i].name, sizeof(settings.alarm_profiles[i].name), "Alarm %u", i + 1);
         settings.alarm_profiles[i].hour = 7;
         settings.alarm_profiles[i].minute = 0;
+        settings.alarm_profiles[i].enabled = false;
     }
     strncpy(settings.alarm_mp3, "/test.mp3", sizeof(settings.alarm_mp3) - 1);
     settings.alarm_mp3[sizeof(settings.alarm_mp3) - 1] = '\0';

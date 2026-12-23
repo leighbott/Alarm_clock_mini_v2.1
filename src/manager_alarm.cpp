@@ -82,15 +82,6 @@ static uint8_t led_ramp_from_one_to_end(uint8_t end_value, uint32_t elapsed_ms, 
     return (uint8_t)lroundf(MIN_VISIBLE + ((float)end_value - MIN_VISIBLE) * curved);
 }
 
-static bool repeat_allows_today(uint8_t repeat_mask, uint8_t rtc_dow) {
-    // repeat_mask: bit7=once, bit0..6=Sun..Sat
-    if (repeat_mask & 0x80U) {
-        return true;
-    }
-    if (rtc_dow > 6) return false;
-    return (repeat_mask & (1U << rtc_dow)) != 0;
-}
-
 static uint32_t epoch_minutes(const DateTime &dt) {
     return dt.unixtime() / 60U;
 }
@@ -135,57 +126,66 @@ static void set_back_output(bool enabled, uint8_t value) {
     led_manager_set_back(value);
 }
 
-static void active_alarm_time(const AppSettings &s, uint8_t *hour, uint8_t *minute) {
-    if (s.active_profile >= 1 && s.active_profile <= ALARM_PROFILE_COUNT) {
-        *hour = s.alarm_profiles[s.active_profile - 1].hour;
-        *minute = s.alarm_profiles[s.active_profile - 1].minute;
-    } else {
-        *hour = s.alarm_hour;
-        *minute = s.alarm_minute;
+static bool any_profile_enabled(const AppSettings &s) {
+    for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
+        if (s.alarm_profiles[i].enabled) return true;
     }
+    return false;
 }
 
 static uint16_t flow_lead_min(const AppSettings &s) {
     return clamp_u16((s.alarm_vol_ramp_min > s.alarm_sun_ramp_min) ? s.alarm_vol_ramp_min : s.alarm_sun_ramp_min, 0, 30);
 }
 
-static bool compute_next_scheduled_alarm_epoch(const AppSettings &s, const DateTime &now, uint32_t *out_epoch) {
-    if (!s.alarm_enabled || !out_epoch) {
+static bool compute_next_scheduled_alarm_epoch(const AppSettings &s,
+                                               const DateTime &now,
+                                               uint32_t *out_epoch,
+                                               uint8_t *out_profile = nullptr) {
+    if (!out_epoch) {
         return false;
     }
 
     const uint32_t now_minute = epoch_minutes(now);
-    uint8_t alarm_hour = 0;
-    uint8_t alarm_minute = 0;
-    active_alarm_time(s, &alarm_hour, &alarm_minute);
-    const DateTime today_alarm(now.year(), now.month(), now.day(), alarm_hour, alarm_minute, 0);
+    bool found = false;
+    uint32_t earliest_epoch = 0;
+    uint8_t earliest_profile = 0;
 
-    if (s.repeat_mode & 0x80U) {
-        uint32_t candidate = today_alarm.unixtime();
-        if ((candidate / 60U) < now_minute) {
-            candidate += 24U * 60U * 60U;
+    for (uint8_t profile = 0; profile < ALARM_PROFILE_COUNT; ++profile) {
+        const AlarmProfile &alarm = s.alarm_profiles[profile];
+        if (!alarm.enabled) continue;
+
+        const DateTime today_alarm(now.year(), now.month(), now.day(), alarm.hour, alarm.minute, 0);
+        uint32_t candidate = 0;
+
+        if (s.repeat_mode & 0x80U) {
+            candidate = today_alarm.unixtime();
+            if ((candidate / 60U) < now_minute) {
+                candidate += 24U * 60U * 60U;
+            }
+        } else {
+            for (uint8_t day_offset = 0; day_offset < 7; ++day_offset) {
+                const uint8_t candidate_dow = (uint8_t)((now.dayOfTheWeek() + day_offset) % 7U);
+                if ((s.repeat_mode & (1U << candidate_dow)) == 0) continue;
+
+                const DateTime candidate_dt = add_days(today_alarm, day_offset);
+                const uint32_t day_candidate = candidate_dt.unixtime();
+                if ((day_candidate / 60U) < now_minute) continue;
+                candidate = day_candidate;
+                break;
+            }
         }
-        *out_epoch = candidate;
-        return true;
+
+        if (candidate != 0 && (!found || candidate < earliest_epoch)) {
+            found = true;
+            earliest_epoch = candidate;
+            earliest_profile = profile;
+        }
     }
 
-    for (uint8_t day_offset = 0; day_offset < 7; ++day_offset) {
-        const uint8_t candidate_dow = (uint8_t)((now.dayOfTheWeek() + day_offset) % 7U);
-        if ((s.repeat_mode & (1U << candidate_dow)) == 0) {
-            continue;
-        }
-
-        DateTime candidate_dt = add_days(today_alarm, day_offset);
-        const uint32_t candidate = candidate_dt.unixtime();
-        if ((candidate / 60U) < now_minute) {
-            continue;
-        }
-
-        *out_epoch = candidate;
-        return true;
-    }
-
-    return false;
+    if (!found) return false;
+    *out_epoch = earliest_epoch;
+    if (out_profile) *out_profile = earliest_profile;
+    return true;
 }
 
 static void restore_pre_alarm_outputs() {
@@ -237,7 +237,7 @@ static void stop_alarm(bool return_home, bool leave_back_at_end) {
     }
 
     const AppSettings &s = storage_manager_get();
-    g_state = s.alarm_enabled ? AlarmState::ARMED : AlarmState::IDLE;
+    g_state = any_profile_enabled(s) ? AlarmState::ARMED : AlarmState::IDLE;
     g_is_test = false;
     g_alarm_target_epoch = 0;
     g_flow_vol_ramp_min = 0;
@@ -299,10 +299,10 @@ static void start_alarm_flow(uint32_t target_epoch, bool skip_ramp, bool immedia
     ui_alarm_active_window_show();
 }
 
-static void maybe_complete_once_alarm_for_today(const DateTime &now) {
+static void maybe_complete_once_alarm_for_today(const DateTime &now, uint8_t profile) {
     AppSettings &s = storage_manager_get();
     if (s.repeat_mode & 0x80U) {
-        s.alarm_enabled = false;
+        s.alarm_profiles[profile].enabled = false;
         storage_manager_save_alarm();
     }
     g_last_match_stamp = epoch_minutes(now);
@@ -353,7 +353,7 @@ static bool compute_current_flow_levels(uint32_t now_ms,
 
 void alarm_manager_init() {
     const AppSettings &s = storage_manager_get();
-    g_state = s.alarm_enabled ? AlarmState::ARMED : AlarmState::IDLE;
+    g_state = any_profile_enabled(s) ? AlarmState::ARMED : AlarmState::IDLE;
 
     ui_alarm_active_window_init();
     ui_alarm_active_window_set_hold_progress(0.0f);
@@ -372,7 +372,7 @@ void alarm_manager_check_trigger() {
         return;
     }
 
-    if (!s.alarm_enabled) {
+    if (!any_profile_enabled(s)) {
         if (g_state == AlarmState::IDLE || g_state == AlarmState::ARMED) {
             g_state = AlarmState::IDLE;
         }
@@ -388,7 +388,8 @@ void alarm_manager_check_trigger() {
     }
 
     uint32_t alarm_epoch = 0;
-    if (!compute_next_scheduled_alarm_epoch(s, now, &alarm_epoch)) {
+    uint8_t profile = 0;
+    if (!compute_next_scheduled_alarm_epoch(s, now, &alarm_epoch, &profile)) {
         return;
     }
 
@@ -405,7 +406,7 @@ void alarm_manager_check_trigger() {
     }
 
     start_alarm_flow(alarm_epoch, false, false);
-    maybe_complete_once_alarm_for_today(now);
+    maybe_complete_once_alarm_for_today(now, profile);
     g_last_match_stamp = alarm_stamp;
 }
 

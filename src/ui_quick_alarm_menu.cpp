@@ -12,8 +12,8 @@ static constexpr int DISP_H = 142;
 static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
-static constexpr uint8_t FIELD_COUNT = 6;
-static constexpr uint8_t VISIBLE_COLS = 4;
+static constexpr uint8_t FIELD_COUNT = 5;
+static constexpr uint8_t VISIBLE_COLS = 5;
 static constexpr uint8_t LEVEL_COUNT = (FIELD_COUNT + VISIBLE_COLS - 1) / VISIBLE_COLS;
 static constexpr int PAGE_DOT_W = 16;
 static constexpr int CONTENT_PAD_X = 6;
@@ -22,7 +22,7 @@ static constexpr int MAIN_COL_START_X = CONTENT_PAD_X + PAGE_DOT_W;
 static constexpr int MAIN_COL_AVAILABLE_W = DISP_W - MAIN_COL_START_X - CONTENT_PAD_X;
 static constexpr int COL_W = (MAIN_COL_AVAILABLE_W - ((VISIBLE_COLS - 1) * CONTENT_GAP_X)) / VISIBLE_COLS;
 static constexpr int TITLE_H = 34;
-static constexpr int VALUE_W = 90;
+static constexpr int VALUE_W = 75;
 static constexpr int VALUE_H = 68;
 static constexpr int VALUE_Y = 36;
 
@@ -40,7 +40,7 @@ static lv_obj_t *g_value_labels[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_arc_widgets[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_level_dots[LEVEL_COUNT] = {nullptr};
 
-static UiQuickAlarmState g_state = {false, 7, 0, 0, UiQuickAlarmField::ENABLED};
+static UiQuickAlarmState g_state = {{false, false, false, false, false}, UiQuickAlarmField::PROFILE1};
 
 static void hide_header_flash() {
     if (g_header_cancel_bg) lv_obj_set_style_bg_opa(g_header_cancel_bg, LV_OPA_TRANSP, 0);
@@ -84,20 +84,8 @@ static uint8_t selected_index() {
     return (uint8_t)g_state.selected_field;
 }
 
-static uint8_t wrap_u8(uint8_t value, int32_t delta, uint8_t min_v, uint8_t max_v) {
-    const int32_t range = (int32_t)max_v - (int32_t)min_v + 1;
-    int32_t normalized = ((int32_t)value - (int32_t)min_v + delta) % range;
-    if (normalized < 0) normalized += range;
-    return (uint8_t)((int32_t)min_v + normalized);
-}
-
-static const char *field_title(uint8_t idx) {
-    static const char *titles[FIELD_COUNT] = {"Alarm", "Alarm 1", "Alarm 2", "Alarm 3", "Hour", "Minute"};
-    return titles[idx];
-}
-
 static bool field_is_profile(uint8_t idx) {
-    return idx >= (uint8_t)UiQuickAlarmField::PROFILE1 && idx <= (uint8_t)UiQuickAlarmField::PROFILE3;
+    return idx >= (uint8_t)UiQuickAlarmField::PROFILE1 && idx <= (uint8_t)UiQuickAlarmField::PROFILE5;
 }
 
 static void adjust_selected_field(int32_t delta) {
@@ -105,29 +93,7 @@ static void adjust_selected_field(int32_t delta) {
 
     const uint8_t sel = selected_index();
     if (field_is_profile(sel)) {
-        const uint8_t profile = (uint8_t)(sel - (uint8_t)UiQuickAlarmField::PROFILE1 + 1);
-        if (delta > 0) {
-            g_state.active_profile = profile;
-        } else if (g_state.active_profile == profile) {
-            g_state.active_profile = 0;
-        }
-        return;
-    }
-
-    switch (g_state.selected_field) {
-        case UiQuickAlarmField::ENABLED:
-            g_state.enabled = delta > 0;
-            break;
-        case UiQuickAlarmField::HOUR:
-            g_state.hour = wrap_u8(g_state.hour, delta, 0, 23);
-            g_state.active_profile = 0;
-            break;
-        case UiQuickAlarmField::MINUTE:
-            g_state.minute = wrap_u8(g_state.minute, delta, 0, 59);
-            g_state.active_profile = 0;
-            break;
-        default:
-            break;
+        g_state.enabled[sel] = delta > 0;
     }
 }
 
@@ -170,44 +136,25 @@ static void update_widgets() {
         }
 
         lv_obj_set_style_bg_opa(g_value_widgets[slot], LV_OPA_COVER, LV_PART_MAIN);
-        const char *title = field_title(idx);
         char title_buf[16];
-        std::snprintf(title_buf, sizeof(title_buf), "\n%s", title);
-        lv_label_set_text(g_title_labels[slot], title_buf);
 
-        const bool is_arc = (idx == (uint8_t)UiQuickAlarmField::HOUR || idx == (uint8_t)UiQuickAlarmField::MINUTE);
-        lv_obj_set_hidden(g_arc_widgets[slot], !is_arc);
-        lv_obj_set_style_text_font(g_value_labels[slot], &lv_font_montserrat_20, 0);
+        lv_obj_set_hidden(g_arc_widgets[slot], true);
+        lv_obj_set_style_text_font(g_value_labels[slot], &lv_font_montserrat_16, 0);
 
         char value[32];
-        lv_color_t shell = lv_color_make(0x16, 0x16, 0x16);
+        lv_color_t shell = g_state.enabled[idx] ? lv_color_make(0x00, 0x9A, 0x3A) : lv_color_make(0xB0, 0x20, 0x20);
         switch ((UiQuickAlarmField)idx) {
-            case UiQuickAlarmField::ENABLED:
-                std::snprintf(value, sizeof(value), "%s", g_state.enabled ? "ON" : "OFF");
-                shell = g_state.enabled ? lv_color_make(0x00, 0x9A, 0x3A) : lv_color_make(0xB0, 0x20, 0x20);
-                break;
             case UiQuickAlarmField::PROFILE1:
             case UiQuickAlarmField::PROFILE2:
-            case UiQuickAlarmField::PROFILE3: {
-                const uint8_t p = (uint8_t)(idx - (uint8_t)UiQuickAlarmField::PROFILE1);
-                std::snprintf(value, sizeof(value), "%s\n%02u:%02u", settings.alarm_profiles[p].name,
-                              (unsigned)settings.alarm_profiles[p].hour,
-                              (unsigned)settings.alarm_profiles[p].minute);
-                lv_obj_set_style_text_font(g_value_labels[slot], &lv_font_montserrat_16, 0);
-                if (g_state.active_profile == p + 1) shell = lv_color_make(0x00, 0x9A, 0x3A);
-                break;
-            }
-            case UiQuickAlarmField::HOUR:
-                std::snprintf(value, sizeof(value), "%02u", (unsigned)g_state.hour);
-                lv_arc_set_rotation(g_arc_widgets[slot], 270);
-                lv_arc_set_range(g_arc_widgets[slot], 0, 12);
-                lv_arc_set_value(g_arc_widgets[slot], g_state.hour % 12);
-                break;
-            case UiQuickAlarmField::MINUTE:
-                std::snprintf(value, sizeof(value), "%02u", (unsigned)g_state.minute);
-                lv_arc_set_rotation(g_arc_widgets[slot], 270);
-                lv_arc_set_range(g_arc_widgets[slot], 0, 59);
-                lv_arc_set_value(g_arc_widgets[slot], g_state.minute);
+            case UiQuickAlarmField::PROFILE3:
+            case UiQuickAlarmField::PROFILE4:
+            case UiQuickAlarmField::PROFILE5:
+                std::snprintf(value, sizeof(value), "%02u:%02u\n%s",
+                              (unsigned)settings.alarm_profiles[idx].hour,
+                              (unsigned)settings.alarm_profiles[idx].minute,
+                              g_state.enabled[idx] ? "ON" : "OFF");
+                std::snprintf(title_buf, sizeof(title_buf), "\n%s", settings.alarm_profiles[idx].name);
+                lv_label_set_text(g_title_labels[slot], title_buf);
                 break;
             default:
                 value[0] = '\0';
@@ -222,10 +169,9 @@ static void update_widgets() {
 
 static void save_state_to_storage() {
     AppSettings &settings = storage_manager_get();
-    settings.alarm_enabled = g_state.enabled;
-    settings.alarm_hour = g_state.hour;
-    settings.alarm_minute = g_state.minute;
-    settings.active_profile = g_state.active_profile;
+    for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
+        settings.alarm_profiles[i].enabled = g_state.enabled[i];
+    }
     storage_manager_save_alarm();
     alarm_manager_validate_and_arm();
 }
@@ -416,11 +362,10 @@ lv_obj_t *ui_quick_alarm_get_screen() {
 
 void ui_quick_alarm_on_enter() {
     const AppSettings &settings = storage_manager_get();
-    g_state.enabled = settings.alarm_enabled;
-    g_state.hour = settings.alarm_hour;
-    g_state.minute = settings.alarm_minute;
-    g_state.active_profile = settings.active_profile;
-    g_state.selected_field = UiQuickAlarmField::ENABLED;
+    for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
+        g_state.enabled[i] = settings.alarm_profiles[i].enabled;
+    }
+    g_state.selected_field = UiQuickAlarmField::PROFILE1;
     update_widgets();
 }
 
