@@ -20,7 +20,7 @@ static lv_obj_t *lbl_ampm     = nullptr;   // "AM" / "PM"
 static lv_obj_t *lbl_secs     = nullptr;   // "56"
 static lv_obj_t *lbl_date     = nullptr;   // "14th Jul"
 static lv_obj_t *lbl_dow      = nullptr;   // "Monday,"
-static lv_obj_t *lbl_alarm    = nullptr;   // "Alarm  07:00" / "Alarm  OFF"
+static lv_obj_t *lbl_alarm    = nullptr;   // "[bell] 07:00" / "[bell]  OFF"
 static lv_obj_t *lbl_until    = nullptr;   // "in 14h 26m"
 static lv_obj_t *lbl_temp     = nullptr;   // "23.4°C"
 static lv_obj_t *lbl_hum      = nullptr;   // "48%"
@@ -197,7 +197,7 @@ void ui_main_screen_init() {
     lv_obj_align(lbl_date, LV_ALIGN_TOP_LEFT, 130, 54);
 
     lbl_alarm = lv_label_create(scr);
-    lv_label_set_text(lbl_alarm, "Alarm  OFF");
+    lv_label_set_text(lbl_alarm, LV_SYMBOL_BELL "  OFF");
     lv_obj_set_style_text_font(lbl_alarm, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(lbl_alarm, COL_ACCENT, 0);
     lv_obj_set_width(lbl_alarm, 276);
@@ -316,7 +316,7 @@ void ui_main_screen_update() {
         if (alarm_manager_get_next_alarm_time(now, &next_alarm, nullptr)) {
             char alarm_time[16];
             format_alarm_time_12h(next_alarm.hour(), next_alarm.minute(), alarm_time, sizeof(alarm_time));
-            snprintf(buf, sizeof(buf), "Alarm %s", alarm_time);
+            snprintf(buf, sizeof(buf), LV_SYMBOL_BELL " %s", alarm_time);
             lv_label_set_text(lbl_alarm, buf);
             if (!g_alarm_color_customized) lv_obj_set_style_text_color(lbl_alarm, COL_ACCENT, 0);
 
@@ -341,7 +341,7 @@ void ui_main_screen_update() {
             }
             lv_label_set_text(lbl_until, buf);
         } else {
-            lv_label_set_text(lbl_alarm, "Alarm  OFF");
+            lv_label_set_text(lbl_alarm, LV_SYMBOL_BELL "  OFF");
             if (!g_alarm_color_customized) lv_obj_set_style_text_color(lbl_alarm, COL_DIM, 0);
             lv_label_set_text(lbl_until, "");
         }

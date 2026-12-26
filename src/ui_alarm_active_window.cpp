@@ -93,7 +93,7 @@ void ui_alarm_active_window_init() {
     g_lbl_time = lv_label_create(left);
     lv_label_set_recolor(g_lbl_time, true);
     lv_label_set_text(g_lbl_time, "12:00");
-    lv_obj_set_style_text_font(g_lbl_time, &lv_font_montserrat_32, 0);
+    lv_obj_set_style_text_font(g_lbl_time, &lv_font_montserrat_48, 0);
     lv_obj_set_style_text_color(g_lbl_time, lv_color_white(), 0);
     lv_obj_align(g_lbl_time, LV_ALIGN_TOP_MID, -12, 10);
 
