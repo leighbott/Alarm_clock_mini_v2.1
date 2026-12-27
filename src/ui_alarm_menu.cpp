@@ -17,7 +17,7 @@ static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
 
-static constexpr uint8_t FIELD_COUNT = 14;
+static constexpr uint8_t FIELD_COUNT = 17;
 static constexpr uint8_t VISIBLE_COLS = 5;
 static constexpr uint8_t LEVEL_COUNT = (FIELD_COUNT + VISIBLE_COLS - 1) / VISIBLE_COLS;
 static constexpr uint8_t REPEAT_ONCE = 0x80;
@@ -51,7 +51,10 @@ enum class AlarmField : uint8_t {
     SNOOZE,
     SNOOZE_DURATION,
     HOLD_TO_DISMISS,
+    AUTO_LOUD,
+    AUTO_DISMISS,
     REPEAT,
+    TEST_ALARM,
 };
 
 struct UiAlarmState {
@@ -62,6 +65,8 @@ struct UiAlarmState {
     bool snooze_enabled;
     uint8_t snooze_min;
     uint8_t hold_sec;
+    uint8_t auto_loud_min;     // 0 = off, else minutes after the alarm becomes fully active
+    uint8_t auto_dismiss_min;  // 0 = off, else minutes after Auto Loud triggers
     uint8_t repeat_mask;
     char sound_path[64];
     AlarmField selected;
@@ -148,7 +153,7 @@ static uint32_t g_last_end_vol_beep_ms = 0;
 static constexpr uint32_t END_VOL_BEEP_MIN_INTERVAL_MS = 200;
 
 static UiAlarmState g_state = {
-    80, 78, 5, 20, true, 9, 3, REPEAT_ONCE, "/test.mp3", AlarmField::PROFILE1
+    80, 78, 5, 20, true, 9, 3, 0, 0, REPEAT_ONCE, "/test.mp3", AlarmField::PROFILE1
 };
 
 static uint8_t g_window_start = 0;
@@ -476,6 +481,8 @@ static void clamp_state() {
     g_state.sun_ramp_min = clamp_u8(g_state.sun_ramp_min, 0, 30);
     g_state.snooze_min = clamp_u8(g_state.snooze_min, 1, 30);
     g_state.hold_sec = clamp_u8(g_state.hold_sec, 1, 10);
+    g_state.auto_loud_min = clamp_u8(g_state.auto_loud_min, 0, 5);
+    g_state.auto_dismiss_min = clamp_u8(g_state.auto_dismiss_min, 0, 5);
     if (g_state.sound_path[0] == '\0') {
         copy_str(g_state.sound_path, sizeof(g_state.sound_path), "/test.mp3");
     }
@@ -498,7 +505,8 @@ static const char *field_title(uint8_t idx) {
     static const char *titles[FIELD_COUNT] = {
         "Alarm 1", "Alarm 2", "Alarm 3", "Alarm 4", "Alarm 5", "Sound",
         "End\nVol lvl", "End\nSun lvl", "Vol\nRamp", "Sun\nRamp",
-        "Snooze", "Snooze\nDuration", "Hold to\nDismiss", "Repeat"
+        "Snooze", "Snooze\nDuration", "Hold to\nDismiss",
+        "Auto\nLoud", "Auto\nDismiss", "Repeat", "Test\nAlarm"
     };
     return titles[idx];
 }
@@ -567,8 +575,20 @@ static void field_value_text(uint8_t idx, char *buf, size_t len, lv_color_t &col
         case AlarmField::HOLD_TO_DISMISS:
             std::snprintf(buf, len, "%u sec", (unsigned)g_state.hold_sec);
             break;
+        case AlarmField::AUTO_LOUD:
+            if (g_state.auto_loud_min == 0) std::snprintf(buf, len, "Off");
+            else std::snprintf(buf, len, "%u min", (unsigned)g_state.auto_loud_min);
+            break;
+        case AlarmField::AUTO_DISMISS:
+            if (g_state.auto_dismiss_min == 0) std::snprintf(buf, len, "Off");
+            else std::snprintf(buf, len, "%u min", (unsigned)g_state.auto_dismiss_min);
+            break;
         case AlarmField::REPEAT:
             std::snprintf(buf, len, "Select");
+            color = lv_color_make(0x6D, 0xC4, 0xFF);
+            break;
+        case AlarmField::TEST_ALARM:
+            std::snprintf(buf, len, "Start");
             color = lv_color_make(0x6D, 0xC4, 0xFF);
             break;
     }
@@ -660,6 +680,8 @@ static void save_state() {
     s.snooze_enabled = g_state.snooze_enabled;
     s.snooze_duration_min = g_state.snooze_min;
     s.hold_dismiss_sec = g_state.hold_sec;
+    s.alarm_auto_loud_min = g_state.auto_loud_min;
+    s.alarm_auto_dismiss_min = g_state.auto_dismiss_min;
     s.repeat_mode = g_state.repeat_mask;
 
     copy_str(s.alarm_mp3, sizeof(s.alarm_mp3), g_state.sound_path);
@@ -724,7 +746,22 @@ static void adjust_selected_field(int32_t delta) {
             g_state.hold_sec = (uint8_t)v;
             break;
         }
+        case AlarmField::AUTO_LOUD: {
+            int16_t v = (int16_t)g_state.auto_loud_min + (int16_t)delta;
+            if (v < 0) v = 0;
+            if (v > 5) v = 5;
+            g_state.auto_loud_min = (uint8_t)v;
+            break;
+        }
+        case AlarmField::AUTO_DISMISS: {
+            int16_t v = (int16_t)g_state.auto_dismiss_min + (int16_t)delta;
+            if (v < 0) v = 0;
+            if (v > 5) v = 5;
+            g_state.auto_dismiss_min = (uint8_t)v;
+            break;
+        }
         case AlarmField::REPEAT:
+        case AlarmField::TEST_ALARM:
             break;
     }
 }
@@ -1497,6 +1534,8 @@ void ui_alarm_on_enter() {
     g_state.snooze_enabled = s.snooze_enabled;
     g_state.snooze_min = (uint8_t)((s.snooze_duration_min > 30) ? 30 : s.snooze_duration_min);
     g_state.hold_sec = s.hold_dismiss_sec;
+    g_state.auto_loud_min = clamp_u8(s.alarm_auto_loud_min, 0, 5);
+    g_state.auto_dismiss_min = clamp_u8(s.alarm_auto_dismiss_min, 0, 5);
     g_state.repeat_mask = s.repeat_mode;
     copy_str(g_state.sound_path,
              sizeof(g_state.sound_path),
@@ -1723,6 +1762,11 @@ UiAlarmAction ui_alarm_handle_inputs(int32_t enc1_delta,
         if (g_state.selected == AlarmField::SOUND) {
             open_sound_window();
             return UiAlarmAction::NONE;
+        }
+        if (g_state.selected == AlarmField::TEST_ALARM) {
+            // The test plays the alarm using the settings saved so far (unsaved edits are not applied).
+            stop_realtime_preview();
+            return UiAlarmAction::TEST_ALARM;
         }
         if (field_is_profile(selected_index())) {
             open_profile_window((uint8_t)(selected_index() - (uint8_t)AlarmField::PROFILE1));

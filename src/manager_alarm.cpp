@@ -294,7 +294,11 @@ static void start_alarm_flow(uint32_t target_epoch, bool skip_ramp, bool immedia
         g_state = AlarmState::RAMP_UP;
     }
 
-    ui_alarm_active_window_set_hint(s.snooze_enabled);
+    // Show snooze info based on settings regardless of test vs. real alarm,
+    // so the test alarm display accurately reflects what a real alarm looks like.
+    // Note: test alarms still can't actually snooze (see alarm_manager_update).
+    ui_alarm_active_window_set_snooze(s.snooze_enabled,
+                                      clamp_u16(s.snooze_duration_min, 1, 120));
     ui_alarm_active_window_set_hold_progress(0.0f);
     ui_alarm_active_window_show();
 }

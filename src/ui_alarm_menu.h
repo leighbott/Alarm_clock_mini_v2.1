@@ -7,6 +7,7 @@ enum class UiAlarmAction {
     NONE = 0,
     CANCEL,
     ACCEPT,
+    TEST_ALARM,
 };
 
 void ui_alarm_init();

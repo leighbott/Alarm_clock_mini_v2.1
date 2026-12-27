@@ -18,16 +18,20 @@ static constexpr int POS_STEP = 2; // px per encoder detent
 static constexpr int POS_LIMIT_X = 800; // allow moving elements off the visible display
 static constexpr int POS_LIMIT_Y = 400;
 
-static constexpr uint8_t BACKGROUND_INDEX = UI_HOME_ELEMENT_COUNT_MAIN;
+// Element 5 ("Time Until") was merged into the Alarm label (element 4) and no longer
+// exists as a widget, so it is not listed. Its NVS slot is kept so indices don't shift.
+static constexpr uint8_t ELEMENT_ROW_COUNT = UI_HOME_ELEMENT_COUNT_MAIN - 1;
+static constexpr uint8_t BACKGROUND_INDEX = ELEMENT_ROW_COUNT;
 static constexpr uint8_t RESET_ALL_INDEX = BACKGROUND_INDEX + 1;
 static constexpr uint8_t ROW_COUNT = RESET_ALL_INDEX + 1;
 
-// List display order for the 11 movable elements (storage/element index values).
+// List display order for the movable elements (storage/element index values).
 // "Weekday" (element 10) is shown above "Day/Month" (element 3) in the list,
 // while NVS storage indices stay unchanged to avoid reshuffling saved configs.
-static const uint8_t ELEMENT_ROW_ORDER[UI_HOME_ELEMENT_COUNT_MAIN] = {0, 1, 2, 10, 3, 4, 5, 6, 7, 8, 9};
+static const uint8_t ELEMENT_ROW_ORDER[ELEMENT_ROW_COUNT] = {0, 1, 2, 10, 3, 4, 6, 7, 8, 9};
 
-static const uint8_t RESET_FONT_SIZE[UI_HOME_ELEMENT_COUNT_MAIN] = {48, 16, 16, 24, 32, 16, 16, 16, 16, 16, 24};
+// Indexed by element index (slot 5 is retired/unused).
+static const uint8_t RESET_FONT_SIZE[UI_HOME_ELEMENT_COUNT_MAIN] = {48, 16, 16, 24, 24, 16, 16, 16, 16, 16, 24};
 static const int16_t RESET_X[UI_HOME_ELEMENT_COUNT_MAIN]        = {169, 272, 276, 222, 110, 152, 38, 395, 0, 0, 98};
 static const int16_t RESET_Y[UI_HOME_ELEMENT_COUNT_MAIN]        = {44, 50, 72, 115, 0, 28, 0, 18, 18, 0, 100};
 
@@ -112,11 +116,12 @@ static uint8_t find_closest_color_index(uint16_t color_rgb565) {
     return 0;
 }
 
-// Maps a list row position to its underlying element/storage index (identity
-// for BACKGROUND_INDEX/RESET_ALL_INDEX, which aren't reordered).
+// Maps a list row position to its underlying element/storage index. The Background and
+// Reset All rows aren't elements, so they map to an out-of-range index that
+// ui_main_screen_get_element() rejects (rather than aliasing a real element).
 static uint8_t element_index_for_row(uint8_t row) {
-    if (row < UI_HOME_ELEMENT_COUNT_MAIN) return ELEMENT_ROW_ORDER[row];
-    return row;
+    if (row < ELEMENT_ROW_COUNT) return ELEMENT_ROW_ORDER[row];
+    return 0xFF;
 }
 
 static void apply_header_base(lv_obj_t *screen, const char *title) {
@@ -440,7 +445,7 @@ UiHomePageAction ui_home_page_menu_handle_inputs(int32_t enc1_delta,
                 g_selected_index = (uint8_t)clamp_i16(next, 0, ROW_COUNT - 1);
                 update_row_focus();
             }
-            if (enc2_delta != 0 && g_selected_index < UI_HOME_ELEMENT_COUNT_MAIN) {
+            if (enc2_delta != 0 && g_selected_index < ELEMENT_ROW_COUNT) {
                 const uint8_t element_index = element_index_for_row(g_selected_index);
                 const bool visible = enc2_delta > 0;
                 ui_main_screen_set_element_visible(element_index, visible);

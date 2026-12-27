@@ -1,6 +1,7 @@
 #include "ui_display_menu.h"
 
 #include "manager_brightness.h"
+#include "manager_led.h"
 #include "manager_storage.h"
 
 #include <cstdio>
@@ -12,7 +13,7 @@ static constexpr int DISP_H = 142;
 static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
-static constexpr uint8_t FIELD_COUNT = 6;
+static constexpr uint8_t FIELD_COUNT = 10;
 static constexpr uint8_t VISIBLE_COLS = 5;
 static constexpr uint8_t LEVEL_COUNT = (FIELD_COUNT + VISIBLE_COLS - 1) / VISIBLE_COLS;
 static constexpr int PAGE_DOT_W = 16;
@@ -27,6 +28,11 @@ static constexpr int VALUE_H = 68;
 static constexpr int VALUE_Y = 36;
 
 static constexpr uint32_t PREVIEW_TIMEOUT_MS = 2000;
+static constexpr int SWATCH_SIZE = 28;
+static constexpr uint8_t AUTO_OFF_OPTION_COUNT = 12;
+static const uint16_t AUTO_OFF_OPTIONS[AUTO_OFF_OPTION_COUNT] = {
+    1, 10, 20, 30, 40, 50, 60, 120, 180, 240, 300, 360
+};
 
 static lv_obj_t *g_screen = nullptr;
 static lv_obj_t *g_header_cancel_bg = nullptr;
@@ -40,14 +46,25 @@ static lv_obj_t *g_value_widgets[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_title_labels[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_value_labels[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_value_arcs[VISIBLE_COLS] = {nullptr};
+static lv_obj_t *g_value_swatches[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_level_dots[LEVEL_COUNT] = {nullptr};
+
+// LED baseline captured on entry, restored on CANCEL (the LED colour submenu edits live).
+static bool g_base_front_on = false;
+static uint8_t g_base_front_brightness = 0;
+static uint16_t g_base_front_hue = 0;
+static uint8_t g_base_front_sat = 100;
+static bool g_base_back_on = false;
+static uint8_t g_base_back_brightness = 0;
+static uint16_t g_base_back_hue = 0;
+static uint8_t g_base_back_sat = 100;
 
 static lv_timer_t *g_realtime_preview_timer = nullptr;
 static bool g_preview_active = false;
 
 static uint8_t g_window_start = 0;
 
-static UiDisplayState g_state = {false, 50, true, 78, 2500, 2000, UiDisplayField::AUTO_BRIGHTNESS};
+static UiDisplayState g_state = {false, 50, true, 78, 2500, 2000, 10, UiDisplayField::AUTO_BRIGHTNESS};
 
 static void hide_header_flash() {
     if (g_header_cancel_bg) lv_obj_set_style_bg_opa(g_header_cancel_bg, LV_OPA_TRANSP, 0);
@@ -135,7 +152,8 @@ static void clamp_state() {
 
 static const char *field_title(uint8_t idx) {
     static const char *titles[FIELD_COUNT] = {
-        "Auto\nBrightness", "Min Auto\nBrightness", "Manual\nBrightness", "Display\nBoost", "LDR\nMax Raw", "Boost\nDuration"
+        "Auto\nBrightness", "Min Auto\nBrightness", "Manual\nBrightness", "Display\nBoost", "LDR\nMax Raw", "Boost\nDuration",
+        "Home\nPage", "Front\nLED", "Rear\nLED", "Auto\nLED Off"
     };
     return titles[idx];
 }
@@ -209,6 +227,10 @@ static void stop_realtime_preview() {
     g_preview_active = false;
 }
 
+static bool field_is_led(UiDisplayField field) {
+    return field == UiDisplayField::FRONT_LED || field == UiDisplayField::REAR_LED;
+}
+
 static void update_widgets() {
     clamp_state();
     update_window_for_selection();
@@ -222,6 +244,7 @@ static void update_widgets() {
             lv_obj_set_hidden(g_title_labels[slot], true);
             lv_obj_set_hidden(g_value_labels[slot], true);
             lv_obj_set_hidden(g_value_arcs[slot], true);
+            if (g_value_swatches[slot]) lv_obj_set_hidden(g_value_swatches[slot], true);
             lv_label_set_text(g_title_labels[slot], "");
             lv_label_set_text(g_value_labels[slot], "");
             continue;
@@ -236,6 +259,7 @@ static void update_widgets() {
         const UiDisplayField field = (UiDisplayField)idx;
         const bool use_arc = field_uses_arc(field);
         lv_obj_set_hidden(g_value_arcs[slot], !use_arc);
+        if (g_value_swatches[slot]) lv_obj_set_hidden(g_value_swatches[slot], !field_is_led(field));
 
         lv_obj_set_style_bg_color(g_value_widgets[slot], lv_color_make(0x16, 0x16, 0x16), LV_PART_MAIN);
 
@@ -269,12 +293,43 @@ static void update_widgets() {
                 case UiDisplayField::BOOST_DURATION:
                     std::snprintf(value, sizeof(value), "%us", (unsigned)(g_state.boost_duration_ms / 1000U));
                     break;
+                case UiDisplayField::FRONT_LED:
+                case UiDisplayField::REAR_LED:
+                    value[0] = '\0'; // shown as a colour swatch instead of text
+                    if (g_value_swatches[slot]) {
+                        const bool front = (field == UiDisplayField::FRONT_LED);
+                        const uint16_t hue = front ? led_manager_get_hue_front() : led_manager_get_hue_back();
+                        const uint8_t sat = front ? led_manager_get_sat_front() : led_manager_get_sat_back();
+                        lv_obj_set_style_bg_color(g_value_swatches[slot], lv_color_hsv_to_rgb(hue, sat, 100), 0);
+                    }
+                    break;
+                case UiDisplayField::HOME_PAGE:
+                    std::snprintf(value, sizeof(value), "Select");
+                    break;
+                case UiDisplayField::AUTO_LED_OFF: {
+                    const uint16_t minutes = g_state.auto_led_off_min;
+                    if (minutes == 1) {
+                        std::snprintf(value, sizeof(value), "10s");
+                    } else if (minutes < 60) {
+                        std::snprintf(value, sizeof(value), "%um", (unsigned)minutes);
+                    } else {
+                        const uint16_t hours = minutes / 60;
+                        const uint16_t remainder = minutes % 60;
+                        if (remainder == 0) {
+                            std::snprintf(value, sizeof(value), "%uhr", (unsigned)hours);
+                        } else {
+                            std::snprintf(value, sizeof(value), "%uhr\\n%um", (unsigned)hours, (unsigned)remainder);
+                        }
+                    }
+                    break;
+                }
                 default:
                     value[0] = '\0';
                     break;
             }
             lv_obj_set_style_text_font(g_value_labels[slot],
-                                       (field == UiDisplayField::LDR_MAX_RAW || field == UiDisplayField::BOOST_DURATION)
+                                       (field == UiDisplayField::LDR_MAX_RAW || field == UiDisplayField::BOOST_DURATION ||
+                                        field == UiDisplayField::HOME_PAGE || field == UiDisplayField::AUTO_LED_OFF)
                                            ? &lv_font_montserrat_16
                                            : &lv_font_montserrat_20,
                                        0);
@@ -294,7 +349,15 @@ static void save_state_to_storage() {
     settings.boost_brightness = percent_to_raw(g_state.boost_brightness_percent);
     settings.ldr_max_raw = (float)g_state.ldr_max_raw;
     settings.boost_duration_ms = g_state.boost_duration_ms;
+    settings.auto_led_off_min = g_state.auto_led_off_min;
     storage_manager_save_display();
+
+    // LED colours are edited live in the LED colour submenu; persist what is currently applied.
+    settings.led1_hue = led_manager_get_hue_front();
+    settings.led1_sat = led_manager_get_sat_front();
+    settings.led2_hue = led_manager_get_hue_back();
+    settings.led2_sat = led_manager_get_sat_back();
+    storage_manager_save_leds();
 }
 
 static void adjust_selected_field(int32_t delta) {
@@ -372,6 +435,26 @@ static void adjust_selected_field(int32_t delta) {
             if (next < 0) next = 0;
             if (next > 4095) next = 4095;
             g_state.ldr_max_raw = (uint16_t)next;
+            break;
+        }
+
+        case UiDisplayField::FRONT_LED:
+        case UiDisplayField::REAR_LED:
+        case UiDisplayField::HOME_PAGE:
+            break; // handled by the caller (opens a submenu)
+
+        case UiDisplayField::AUTO_LED_OFF: {
+            int32_t option_index = 0;
+            for (uint8_t i = 0; i < AUTO_OFF_OPTION_COUNT; ++i) {
+                if (AUTO_OFF_OPTIONS[i] == g_state.auto_led_off_min) {
+                    option_index = i;
+                    break;
+                }
+            }
+            option_index += (delta > 0) ? (int32_t)(magnitude) : -(int32_t)(magnitude);
+            if (option_index < 0) option_index = 0;
+            if (option_index >= AUTO_OFF_OPTION_COUNT) option_index = AUTO_OFF_OPTION_COUNT - 1;
+            g_state.auto_led_off_min = AUTO_OFF_OPTIONS[(uint8_t)option_index];
             break;
         }
 
@@ -510,6 +593,18 @@ static void create_column(lv_obj_t *parent, int x, uint8_t slot) {
     lv_obj_set_clickable(arc, false);
     lv_obj_set_scrollable(arc, false);
 
+    lv_obj_t *swatch = lv_obj_create(widget);
+    lv_obj_set_size(swatch, SWATCH_SIZE, SWATCH_SIZE);
+    lv_obj_set_style_radius(swatch, SWATCH_SIZE / 2, 0);
+    lv_obj_set_style_border_width(swatch, 1, 0);
+    lv_obj_set_style_border_color(swatch, lv_color_white(), 0);
+    lv_obj_set_style_pad_all(swatch, 0, 0);
+    lv_obj_set_scrollable(swatch, false);
+    lv_obj_center(swatch);
+    lv_obj_set_clickable(swatch, false);
+    lv_obj_set_click_focusable(swatch, false);
+    lv_obj_set_hidden(swatch, true);
+
     lv_obj_t *value_label = lv_label_create(widget);
     lv_label_set_text(value_label, "-");
     lv_obj_set_style_text_font(value_label, &lv_font_montserrat_20, 0);
@@ -522,6 +617,7 @@ static void create_column(lv_obj_t *parent, int x, uint8_t slot) {
     g_title_labels[slot] = title_label;
     g_value_labels[slot] = value_label;
     g_value_arcs[slot] = arc;
+    g_value_swatches[slot] = swatch;
 }
 
 static void create_level_dots(lv_obj_t *parent) {
@@ -588,8 +684,23 @@ void ui_display_on_enter() {
                                                                : ((settings.ldr_max_raw > 4095.0f) ? 4095.0f
                                                                                                      : settings.ldr_max_raw));
     g_state.boost_duration_ms = settings.boost_duration_ms;
+    g_state.auto_led_off_min = settings.auto_led_off_min;
     g_state.selected_field = UiDisplayField::AUTO_BRIGHTNESS;
+
+    g_base_front_on = led_manager_is_front_on();
+    g_base_front_brightness = led_manager_get_front();
+    g_base_front_hue = led_manager_get_hue_front();
+    g_base_front_sat = led_manager_get_sat_front();
+    g_base_back_on = led_manager_is_back_on();
+    g_base_back_brightness = led_manager_get_back();
+    g_base_back_hue = led_manager_get_hue_back();
+    g_base_back_sat = led_manager_get_sat_back();
+
     stop_realtime_preview();
+    update_widgets();
+}
+
+void ui_display_refresh_previews() {
     update_widgets();
 }
 
@@ -609,6 +720,18 @@ UiDisplayAction ui_display_handle_inputs(int32_t enc1_delta,
 
     if (enc1_pressed) {
         stop_realtime_preview();
+
+        // Undo any LED colour edits made via the Front/Rear LED submenus.
+        led_manager_set_hue_sat_front(g_base_front_hue, g_base_front_sat);
+        led_manager_set_front(g_base_front_brightness);
+        if (led_manager_is_front_on() != g_base_front_on) led_manager_toggle_front();
+
+        led_manager_set_hue_sat_back(g_base_back_hue, g_base_back_sat);
+        led_manager_set_back(g_base_back_brightness);
+        if (led_manager_is_back_on() != g_base_back_on) led_manager_toggle_back();
+
+        g_state.auto_led_off_min = storage_manager_get().auto_led_off_min;
+
         trigger_header_flash(false);
         queue_action_after_flash(UiDisplayAction::CANCEL);
         return UiDisplayAction::NONE;
@@ -626,7 +749,23 @@ UiDisplayAction ui_display_handle_inputs(int32_t enc1_delta,
     }
 
     if (enc2_delta != 0) {
-        adjust_selected_field(enc2_delta);
+        switch (g_state.selected_field) {
+            case UiDisplayField::FRONT_LED:
+                update_widgets();
+                stop_realtime_preview();
+                return UiDisplayAction::ENTER_LED1;
+            case UiDisplayField::REAR_LED:
+                update_widgets();
+                stop_realtime_preview();
+                return UiDisplayAction::ENTER_LED2;
+            case UiDisplayField::HOME_PAGE:
+                update_widgets();
+                stop_realtime_preview();
+                return UiDisplayAction::ENTER_HOME_PAGE;
+            default:
+                adjust_selected_field(enc2_delta);
+                break;
+        }
     }
 
     update_widgets();

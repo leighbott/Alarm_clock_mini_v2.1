@@ -60,6 +60,7 @@ static ChildScreen g_children[4] = {
 static void route_to_home();
 static void route_to_main_settings();
 static void route_to_other();
+static void route_to_display();
 static void route_to_led_color(LedStrip strip);
 static void route_to_quick_alarm();
 static void route_to_home_page();
@@ -329,8 +330,16 @@ static void route_to_main_settings() {
 static void route_to_other() {
     if (!g_children[2].screen) return;
     g_state = UiNavState::SETTINGS_OTHER;
-    ui_other_refresh_previews();
     lv_screen_load(g_children[2].screen);
+}
+
+// Returns to the Display screen from a submenu (LED colour / Home Page). Deliberately does
+// not call ui_display_on_enter(), so the selection and the cancel baseline are preserved.
+static void route_to_display() {
+    if (!g_children[3].screen) return;
+    g_state = UiNavState::SETTINGS_DISPLAY;
+    ui_display_refresh_previews();
+    lv_screen_load(g_children[3].screen);
 }
 
 static void route_to_led_color(LedStrip strip) {
@@ -500,6 +509,12 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 route_to_main_settings();
             } else if (action == UiDisplayAction::ACCEPT) {
                 route_to_main_settings();
+            } else if (action == UiDisplayAction::ENTER_LED1) {
+                route_to_led_color(LED_STRIP_FRONT);
+            } else if (action == UiDisplayAction::ENTER_LED2) {
+                route_to_led_color(LED_STRIP_BACK);
+            } else if (action == UiDisplayAction::ENTER_HOME_PAGE) {
+                route_to_home_page();
             }
             return;
         }
@@ -514,6 +529,8 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 route_to_main_settings();
             } else if (action == UiAlarmAction::ACCEPT) {
                 route_to_main_settings();
+            } else if (action == UiAlarmAction::TEST_ALARM) {
+                alarm_manager_start_test();
             }
             return;
         }
@@ -532,14 +549,6 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 route_to_main_settings();
             } else if (action == UiOtherAction::ACCEPT) {
                 route_to_main_settings();
-            } else if (action == UiOtherAction::ENTER_LED1) {
-                route_to_led_color(LED_STRIP_FRONT);
-            } else if (action == UiOtherAction::ENTER_LED2) {
-                route_to_led_color(LED_STRIP_BACK);
-            } else if (action == UiOtherAction::ENTER_HOME_PAGE) {
-                route_to_home_page();
-            } else if (action == UiOtherAction::TEST_ALARM) {
-                alarm_manager_start_test();
             }
             return;
         }
@@ -551,7 +560,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 enc1_pressed,
                 enc2_pressed);
             if (action == UiLedColorAction::CANCEL || action == UiLedColorAction::ACCEPT) {
-                route_to_other();
+                route_to_display();
             }
             return;
         }
@@ -575,7 +584,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 enc1_pressed,
                 enc2_pressed);
             if (action == UiHomePageAction::CANCEL || action == UiHomePageAction::ACCEPT) {
-                route_to_other();
+                route_to_display();
             }
             return;
         }

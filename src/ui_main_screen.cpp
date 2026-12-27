@@ -20,8 +20,7 @@ static lv_obj_t *lbl_ampm     = nullptr;   // "AM" / "PM"
 static lv_obj_t *lbl_secs     = nullptr;   // "56"
 static lv_obj_t *lbl_date     = nullptr;   // "14th Jul"
 static lv_obj_t *lbl_dow      = nullptr;   // "Monday,"
-static lv_obj_t *lbl_alarm    = nullptr;   // "[bell] 07:00" / "[bell]  OFF"
-static lv_obj_t *lbl_until    = nullptr;   // "in 14h 26m"
+static lv_obj_t *lbl_alarm    = nullptr;   // "[bell] 7:00 am  in 14h, 26m" / "[bell]  OFF"
 static lv_obj_t *lbl_temp     = nullptr;   // "23.4°C"
 static lv_obj_t *lbl_hum      = nullptr;   // "48%"
 static lv_obj_t *lbl_ldr_raw  = nullptr;   // "LDR: 4095"
@@ -38,11 +37,16 @@ static bool colon_visible = true;
 static int16_t g_dow_anchor_x = 0;
 static int16_t g_dow_anchor_y = 0;
 
+static constexpr uint8_t ELEMENT_DOW = 10;
+
 // ── Customizable element registry (Home Page menu) ───────────────────────────
+// Index 5 was "Time Until"; it is now part of the Alarm label (index 4), on the same line.
+// The slot is kept (no widget, empty name) so saved NVS indices for elements 6..10
+// don't shift.
 static lv_obj_t   *g_elements[UI_HOME_ELEMENT_COUNT_MAIN]   = {nullptr};
 static const char  *g_element_names[UI_HOME_ELEMENT_COUNT_MAIN] = {
     "Time", "AM/PM", "Seconds", "Day/Month", "Alarm",
-    "Time Until", "Temperature", "Humidity", "Brightness", "LDR Raw",
+    "", "Temperature", "Humidity", "Brightness", "LDR Raw",
     "Weekday",
 };
 static uint8_t g_element_font_size[UI_HOME_ELEMENT_COUNT_MAIN] = {0};
@@ -59,7 +63,7 @@ static const int16_t g_factory_x[UI_HOME_ELEMENT_COUNT_MAIN] = {
     0,
 };
 static const int16_t g_factory_y[UI_HOME_ELEMENT_COUNT_MAIN] = {
-    0, 8, 8, 38, 70, 70, 70, 70, 100, 100,
+    0, 8, 8, 38, 62, 70, 70, 70, 100, 100,
     38,
 };
 
@@ -200,17 +204,9 @@ void ui_main_screen_init() {
     lv_label_set_text(lbl_alarm, LV_SYMBOL_BELL "  OFF");
     lv_obj_set_style_text_font(lbl_alarm, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(lbl_alarm, COL_ACCENT, 0);
-    lv_obj_set_width(lbl_alarm, 276);
-    lv_obj_set_style_text_align(lbl_alarm, LV_TEXT_ALIGN_LEFT, 0);
+    // One content-sized label on a single line ("bell 7:00 am  in 2h, 5m").
+    lv_obj_set_style_text_align(lbl_alarm, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(lbl_alarm, LV_ALIGN_TOP_LEFT, 10, 76);
-
-    lbl_until = lv_label_create(scr);
-    lv_label_set_text(lbl_until, "");
-    lv_obj_set_style_text_font(lbl_until, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(lbl_until, COL_DIM, 0);
-    lv_obj_set_width(lbl_until, 276);
-    lv_obj_set_style_text_align(lbl_until, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_align(lbl_until, LV_ALIGN_TOP_LEFT, 10, 96);
 
     lbl_temp = lv_label_create(scr);
     lv_label_set_text(lbl_temp, "--.-\xc2\xb0\x43");  // "--.-°C"
@@ -243,7 +239,7 @@ void ui_main_screen_init() {
     g_elements[2] = lbl_secs;
     g_elements[3] = lbl_date;
     g_elements[4] = lbl_alarm;
-    g_elements[5] = lbl_until;
+    g_elements[5] = nullptr; // retired "Time Until" slot, now the Alarm label's second line
     g_elements[6] = lbl_temp;
     g_elements[7] = lbl_hum;
     g_elements[8] = lbl_brightness;
@@ -258,7 +254,7 @@ void ui_main_screen_init() {
         lv_obj_set_style_transform_scale(obj, transform_scale_for_size(g_factory_font_size[i]), 0);
         lv_obj_set_style_text_color(obj, COL_PRIMARY, 0);
 
-        if (i == 10) {
+        if (i == ELEMENT_DOW) {
             g_dow_anchor_x = g_factory_x[i];
             g_dow_anchor_y = g_factory_y[i];
             reposition_dow_anchor();
@@ -267,8 +263,8 @@ void ui_main_screen_init() {
         }
 
         g_element_default_font_size[i] = g_factory_font_size[i];
-        g_element_default_x[i] = (i == 10) ? g_dow_anchor_x : g_factory_x[i];
-        g_element_default_y[i] = (i == 10) ? g_dow_anchor_y : g_factory_y[i];
+        g_element_default_x[i] = g_factory_x[i];
+        g_element_default_y[i] = g_factory_y[i];
         g_element_default_color[i] = pack_rgb565(lv_obj_get_style_text_color(obj, LV_PART_MAIN));
         g_element_color[i] = g_element_default_color[i];
         g_element_visible[i] = true;
@@ -311,15 +307,14 @@ void ui_main_screen_update() {
                  month_name(now.month()));
         lv_label_set_text(lbl_date, buf);
 
-        // ── Alarm & time-until ────────────────────────────────────────────────
+        // ── Alarm & time-until (single two-line label) ────────────────────────
         DateTime next_alarm;
         if (alarm_manager_get_next_alarm_time(now, &next_alarm, nullptr)) {
             char alarm_time[16];
             format_alarm_time_12h(next_alarm.hour(), next_alarm.minute(), alarm_time, sizeof(alarm_time));
-            snprintf(buf, sizeof(buf), LV_SYMBOL_BELL " %s", alarm_time);
-            lv_label_set_text(lbl_alarm, buf);
             if (!g_alarm_color_customized) lv_obj_set_style_text_color(lbl_alarm, COL_ACCENT, 0);
 
+            char until[32];
             uint32_t diff_seconds = 0;
             if (next_alarm.unixtime() > now.unixtime()) {
                 diff_seconds = next_alarm.unixtime() - now.unixtime();
@@ -330,20 +325,20 @@ void ui_main_screen_update() {
                 const uint32_t h = diff_minutes / 60U;
                 const uint32_t m = diff_minutes % 60U;
                 if (h > 0U) {
-                    snprintf(buf, sizeof(buf), "in %luh, %lum", (unsigned long)h, (unsigned long)m);
+                    snprintf(until, sizeof(until), "in %luh, %lum", (unsigned long)h, (unsigned long)m);
                 } else {
-                    snprintf(buf, sizeof(buf), "in %lum", (unsigned long)m);
+                    snprintf(until, sizeof(until), "in %lum", (unsigned long)m);
                 }
             } else if (diff_seconds < (24U * 60U * 60U)) {
-                snprintf(buf, sizeof(buf), "Tomorrow");
+                snprintf(until, sizeof(until), "Tomorrow");
             } else {
-                snprintf(buf, sizeof(buf), "on %s", day_name(next_alarm.dayOfTheWeek()));
+                snprintf(until, sizeof(until), "on %s", day_name(next_alarm.dayOfTheWeek()));
             }
-            lv_label_set_text(lbl_until, buf);
+            snprintf(buf, sizeof(buf), LV_SYMBOL_BELL " %s  %s", alarm_time, until);
+            lv_label_set_text(lbl_alarm, buf);
         } else {
             lv_label_set_text(lbl_alarm, LV_SYMBOL_BELL "  OFF");
             if (!g_alarm_color_customized) lv_obj_set_style_text_color(lbl_alarm, COL_DIM, 0);
-            lv_label_set_text(lbl_until, "");
         }
     } else {
         lv_label_set_text(lbl_time, "RTC ERR");
