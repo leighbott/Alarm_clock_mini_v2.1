@@ -147,10 +147,7 @@ static uint8_t g_preview_led_front = 0;
 static uint8_t g_preview_led_back = 0;
 static bool g_preview_led_front_on = false;
 static bool g_preview_led_back_on = false;
-static uint8_t g_preview_volume = 0;
-static bool g_preview_audio_active = false;
-static uint32_t g_last_end_vol_beep_ms = 0;
-static constexpr uint32_t END_VOL_BEEP_MIN_INTERVAL_MS = 200;
+
 
 static UiAlarmState g_state = {
     80, 78, 5, 20, true, 9, 3, 0, 0, REPEAT_ONCE, "/test.mp3", AlarmField::PROFILE1
@@ -172,11 +169,7 @@ enum class ModalCloseAction : uint8_t {
 
 static ModalCloseAction g_modal_close_action = ModalCloseAction::NONE;
 
-// Throttle render_fields() to prevent excessive arc redraws during live adjustments.
-// Must exceed the render's own cost (~50ms observed) or the loop period never
-// advances far enough between checks for any iteration to actually be skipped.
-static uint32_t g_last_render_time_us = 0;
-static constexpr uint32_t RENDER_THROTTLE_US = 150000;  // 150ms throttle
+
 
 static void close_repeat_window(bool apply_changes);
 static void close_sound_window(bool apply_changes);
@@ -427,24 +420,6 @@ static void preview_end_sun_level() {
     restart_realtime_preview_timer();
 }
 
-static void preview_end_volume_level() {
-    if (!g_preview_audio_active) {
-        g_preview_volume = audio_manager_get_volume();
-        g_preview_audio_active = true;
-        g_last_end_vol_beep_ms = 0; // force an immediate beep on first change
-    }
-
-    audio_manager_set_volume(g_state.end_vol_pct);
-
-    const uint32_t now = lv_tick_get();
-    if ((now - g_last_end_vol_beep_ms) >= END_VOL_BEEP_MIN_INTERVAL_MS) {
-        audio_manager_play("/beeps/700hz.mp3");
-        g_last_end_vol_beep_ms = now;
-    }
-
-    restart_realtime_preview_timer();
-}
-
 static void stop_realtime_preview() {
     if (g_realtime_preview_timer) {
         lv_timer_del(g_realtime_preview_timer);
@@ -463,15 +438,6 @@ static void stop_realtime_preview() {
 
         g_preview_led_active = false;
     }
-
-    if (g_preview_audio_active && audio_manager_is_playing()) {
-        audio_manager_stop();
-    }
-    if (g_preview_audio_active) {
-        audio_manager_set_volume(g_preview_volume);
-    }
-    g_preview_audio_active = false;
-    g_preview_volume = 0;
 }
 
 static void clamp_state() {
@@ -703,7 +669,6 @@ static void adjust_selected_field(int32_t delta) {
             if (v > 100) v = 100;
             v = (int16_t)((v / 5) * 5);
             g_state.end_vol_pct = (uint8_t)v;
-            preview_end_volume_level();
             break;
         }
         case AlarmField::END_SUN: {
@@ -1229,7 +1194,6 @@ static void close_repeat_window(bool apply_changes) {
     g_repeat_open = false;
     lv_screen_load(g_screen);
     render_fields();
-    g_last_render_time_us = micros();  // Reset throttle on major screen change
 }
 
 static void open_sound_window() {
@@ -1283,7 +1247,6 @@ static void close_sound_window(bool apply_changes) {
     g_sound_state.open = false;
     lv_screen_load(g_screen);
     render_fields();
-    g_last_render_time_us = micros();  // Reset throttle on major screen change
 }
 
 static char kb_key_char(uint8_t i) {
@@ -1459,7 +1422,6 @@ static void close_profile_window(bool apply_changes) {
     g_profile_open = false;
     lv_screen_load(g_screen);
     render_fields();
-    g_last_render_time_us = micros();
 }
 
 static void open_kb_window() {
@@ -1552,7 +1514,6 @@ void ui_alarm_on_enter() {
     audio_manager_stop_preview();
     hide_header_flash();
     render_fields();
-    g_last_render_time_us = micros();  // Reset throttle on screen enter
 }
 
 UiAlarmAction ui_alarm_handle_inputs(int32_t enc1_delta,
@@ -1783,35 +1744,6 @@ UiAlarmAction ui_alarm_handle_inputs(int32_t enc1_delta,
         return UiAlarmAction::NONE;
     }
 
-    // Throttle render_fields() during live adjustments to prevent audio starvation.
-    // Force immediate render on focus changes (enc1_delta), throttle value changes.
-    bool should_render = false;
-    if (enc1_delta != 0) {
-        // Focus changed - render immediately
-        should_render = true;
-    } else {
-        // Check throttle for other updates
-        const uint32_t now_us = micros();
-        if ((now_us - g_last_render_time_us) >= RENDER_THROTTLE_US) {
-            should_render = true;
-        }
-    }
-
-    if (should_render) {
-#if AUDIO_DEBUG_TIMING
-        {
-            const uint32_t start_us = micros();
-            render_fields();
-            const uint32_t duration_us = micros() - start_us;
-            if (duration_us > 5000) {
-                Serial.printf("[render_fields] took %luus\n", (unsigned long)duration_us);
-            }
-            g_last_render_time_us = micros();
-        }
-#else
-        render_fields();
-        g_last_render_time_us = micros();
-#endif
-    }
+    render_fields();
     return UiAlarmAction::NONE;
 }
