@@ -1,7 +1,6 @@
 #include "ui_settings_menu.h"
 #include "ui_alarm_menu.h"
 #include "ui_display_menu.h"
-#include "ui_other_menu.h"
 #include "ui_led_color_menu.h"
 #include "ui_quick_alarm_menu.h"
 #include "ui_home_page_menu.h"
@@ -39,27 +38,19 @@ static lv_obj_t *g_header_accept_bg = nullptr;
 static lv_timer_t *g_header_flash_timer = nullptr;
 static lv_timer_t *g_home_route_timer = nullptr;
 static bool g_route_home_after_flash = false;
-static lv_obj_t *g_other_cancel_bg = nullptr;
-static lv_obj_t *g_other_accept_bg = nullptr;
-static lv_timer_t *g_other_flash_timer = nullptr;
-static lv_timer_t *g_other_route_timer = nullptr;
-static bool g_other_route_pending = false;
-static bool g_other_screen_ready = false;
-static lv_obj_t *g_tiles[4] = {nullptr, nullptr, nullptr, nullptr};
+static lv_obj_t *g_tiles[3] = {nullptr, nullptr, nullptr};
 static uint8_t g_selected_tile = 0;
 static lv_obj_t *g_led_color_screen = nullptr;
 static lv_obj_t *g_quick_alarm_screen = nullptr;
 
-static ChildScreen g_children[4] = {
+static ChildScreen g_children[3] = {
     {nullptr, UiNavState::SETTINGS_TIME_DATE, "Time & Date"},
     {nullptr, UiNavState::SETTINGS_ALARM, "Alarm"},
-    {nullptr, UiNavState::SETTINGS_OTHER, "Other"},
     {nullptr, UiNavState::SETTINGS_DISPLAY, "Display"},
 };
 
 static void route_to_home();
 static void route_to_main_settings();
-static void route_to_other();
 static void route_to_display();
 static void route_to_led_color(LedStrip strip);
 static void route_to_quick_alarm();
@@ -102,47 +93,6 @@ static void queue_route_home_after_flash() {
     if (g_home_route_timer) lv_timer_del(g_home_route_timer);
     g_home_route_timer = lv_timer_create(home_route_timer_cb, 120, nullptr);
     lv_timer_set_repeat_count(g_home_route_timer, 1);
-}
-
-static void hide_other_flash() {
-    if (g_other_cancel_bg) lv_obj_set_style_bg_opa(g_other_cancel_bg, LV_OPA_TRANSP, 0);
-    if (g_other_accept_bg) lv_obj_set_style_bg_opa(g_other_accept_bg, LV_OPA_TRANSP, 0);
-}
-
-static void other_flash_timer_cb(lv_timer_t *timer) {
-    (void)timer;
-    hide_other_flash();
-    g_other_flash_timer = nullptr;
-}
-
-static void trigger_other_flash(bool accept) {
-    hide_other_flash();
-    if (accept) {
-        if (g_other_accept_bg) lv_obj_set_style_bg_opa(g_other_accept_bg, LV_OPA_COVER, 0);
-    } else {
-        if (g_other_cancel_bg) lv_obj_set_style_bg_opa(g_other_cancel_bg, LV_OPA_COVER, 0);
-    }
-
-    if (g_other_flash_timer) lv_timer_del(g_other_flash_timer);
-    g_other_flash_timer = lv_timer_create(other_flash_timer_cb, 120, nullptr);
-    lv_timer_set_repeat_count(g_other_flash_timer, 1);
-}
-
-static void other_route_timer_cb(lv_timer_t *timer) {
-    (void)timer;
-    g_other_route_timer = nullptr;
-    if (!g_other_route_pending) return;
-
-    g_other_route_pending = false;
-    route_to_main_settings();
-}
-
-static void queue_other_route_after_flash(bool accept) {
-    g_other_route_pending = true;
-    (void)accept;
-    if (g_other_route_timer) lv_timer_del(g_other_route_timer);
-    g_other_route_timer = lv_timer_create(other_route_timer_cb, 120, nullptr);
-    lv_timer_set_repeat_count(g_other_route_timer, 1);
 }
 
 static void apply_header_base(lv_obj_t *screen, const char *title) {
@@ -244,7 +194,7 @@ static lv_obj_t *create_tile(lv_obj_t *parent,
 }
 
 static void update_tile_focus() {
-    for (uint8_t i = 0; i < 4; ++i) {
+    for (uint8_t i = 0; i < 3; ++i) {
         if (!g_tiles[i]) continue;
         if (i == g_selected_tile) lv_obj_add_state(g_tiles[i], LV_STATE_FOCUSED);
         else lv_obj_clear_state(g_tiles[i], LV_STATE_FOCUSED);
@@ -275,8 +225,7 @@ static void build_main_settings_screen() {
 
     g_tiles[0] = create_tile(content, x0, y0, "Time & Date", lv_color_make(0x24, 0x9B, 0x3A));
     g_tiles[1] = create_tile(content, x1, y0, "Alarm", lv_color_make(0xB0, 0x22, 0x22));
-    g_tiles[2] = create_tile(content, x1, y1, "Other", lv_color_make(0x66, 0x66, 0x66));
-    g_tiles[3] = create_tile(content, x0, y1, "Display", lv_color_make(0x1C, 0x5D, 0xB5));
+    g_tiles[2] = create_tile(content, x0, y1, "Display", lv_color_make(0x1C, 0x5D, 0xB5));
 
     g_selected_tile = 0;
     update_tile_focus();
@@ -327,19 +276,11 @@ static void route_to_main_settings() {
     lv_screen_load(g_main_screen);
 }
 
-static void route_to_other() {
-    if (!g_children[2].screen) return;
-    g_state = UiNavState::SETTINGS_OTHER;
-    lv_screen_load(g_children[2].screen);
-}
-
-// Returns to the Display screen from a submenu (LED colour / Home Page). Deliberately does
-// not call ui_display_on_enter(), so the selection and the cancel baseline are preserved.
 static void route_to_display() {
-    if (!g_children[3].screen) return;
+    if (!g_children[2].screen) return;
     g_state = UiNavState::SETTINGS_DISPLAY;
     ui_display_refresh_previews();
-    lv_screen_load(g_children[3].screen);
+    lv_screen_load(g_children[2].screen);
 }
 
 static void route_to_led_color(LedStrip strip) {
@@ -363,16 +304,11 @@ static void route_to_home_page() {
 }
 
 static void route_to_child(uint8_t idx) {
-    if (idx >= 4) return;
+    if (idx >= 3) return;
 
     if (g_children[idx].state == UiNavState::SETTINGS_DISPLAY && !g_children[idx].screen) {
         ui_display_init();
         g_children[idx].screen = ui_display_get_screen();
-    }
-
-    if (g_children[idx].state == UiNavState::SETTINGS_OTHER && !g_children[idx].screen) {
-        ui_other_init();
-        g_children[idx].screen = ui_other_get_screen();
     }
 
     if (!g_children[idx].screen) return;
@@ -389,10 +325,6 @@ static void route_to_child(uint8_t idx) {
         ui_display_on_enter();
     }
 
-    if (g_children[idx].state == UiNavState::SETTINGS_OTHER) {
-        ui_other_on_enter();
-    }
-
     g_state = g_children[idx].state;
     lv_screen_load(g_children[idx].screen);
 }
@@ -406,7 +338,6 @@ void settings_menu_init(lv_obj_t *home_screen) {
     build_main_settings_screen();
     ui_time_date_init();
     ui_alarm_init();
-    ui_other_init();
     ui_led_color_menu_init();
     g_led_color_screen = ui_led_color_menu_get_screen();
     ui_quick_alarm_init();
@@ -414,11 +345,10 @@ void settings_menu_init(lv_obj_t *home_screen) {
     ui_home_page_menu_init();
     g_children[1].screen = ui_alarm_get_screen();
     g_children[0].screen = ui_time_date_get_screen();
-    g_children[2].screen = ui_other_get_screen();
-    for (uint8_t i = 1; i < 4; ++i) {
+    for (uint8_t i = 0; i < 3; ++i) {
         if (g_children[i].state == UiNavState::SETTINGS_DISPLAY ||
             g_children[i].state == UiNavState::SETTINGS_ALARM ||
-            g_children[i].state == UiNavState::SETTINGS_OTHER) {
+            g_children[i].state == UiNavState::SETTINGS_TIME_DATE) {
             continue;
         }
         g_children[i].screen = build_child_screen(g_children[i].title, nullptr, nullptr);
@@ -472,8 +402,8 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 int32_t steps = (enc1_delta > 0) ? enc1_delta : -enc1_delta;
                 while (steps-- > 0) {
                     int16_t next = (int16_t)g_selected_tile + direction;
-                    if (next < 0) next = 3;
-                    if (next > 3) next = 0;
+                    if (next < 0) next = 2;
+                    if (next > 2) next = 0;
                     g_selected_tile = (uint8_t)next;
                 }
                 update_tile_focus();
@@ -531,24 +461,6 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 route_to_main_settings();
             } else if (action == UiAlarmAction::TEST_ALARM) {
                 alarm_manager_start_test();
-            }
-            return;
-        }
-
-        case UiNavState::SETTINGS_OTHER: {
-            if (g_other_route_pending || g_other_route_timer) {
-                return;
-            }
-
-            const UiOtherAction action = ui_other_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
-            if (action == UiOtherAction::CANCEL) {
-                route_to_main_settings();
-            } else if (action == UiOtherAction::ACCEPT) {
-                route_to_main_settings();
             }
             return;
         }
