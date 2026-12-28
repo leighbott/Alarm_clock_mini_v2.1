@@ -870,7 +870,7 @@ static void create_column_ex(lv_obj_t *parent, int x, lv_obj_t **out_widget, lv_
 
     lv_obj_t *value_label = lv_label_create(widget);
     lv_label_set_text(value_label, "-");
-    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(value_label, lv_color_white(), 0);
     lv_obj_set_width(value_label, VALUE_W - 8);
     lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_CENTER, 0);

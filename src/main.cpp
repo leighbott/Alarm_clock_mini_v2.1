@@ -299,11 +299,7 @@ void loop() {
             // Re-check alarm state at the action point to avoid opening menus
             // during alarm state transitions where screen visibility can lag.
             if (!alarm_manager_is_alarm_active() && !alarm_manager_is_alarm_screen_visible()) {
-                if (enc1_hold_ready) {
-                    settings_menu_open_main();
-                } else {
-                    settings_menu_open_quick_alarm();
-                }
+                settings_menu_open_main();
             }
             hold_open_latched = true;
 

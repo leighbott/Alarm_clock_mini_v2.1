@@ -16,7 +16,6 @@ This is a feature-rich alarm clock designed for users who want precise control o
 - **Flexible scheduling**:
   - Five independently enabled alarm profiles with configurable times
   - Shared repeat-by-day, sound, ramp, snooze, and dismissal settings
-- **Quick alarm menu**: Fast access from home screen to enable or disable alarm profiles
 - **Snooze support**: Dismiss and delay alarm with user-defined intervals
 - **Auto Loud and Auto Dismiss**: Optionally raise both LED strips and volume after the alarm becomes active, then dismiss after a further configured delay
 - **Alarm countdown**: Home screen shows hours remaining for alarms under 12 hours away and a tomorrow notice for alarms within 24 hours

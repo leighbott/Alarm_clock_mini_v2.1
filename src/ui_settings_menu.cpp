@@ -3,7 +3,6 @@
 #include "ui_alarm_profiles_menu.h"
 #include "ui_display_menu.h"
 #include "ui_led_color_menu.h"
-#include "ui_quick_alarm_menu.h"
 #include "ui_home_page_menu.h"
 #include "ui_time_date.h"
 #include "manager_alarm.h"
@@ -18,7 +17,7 @@ static constexpr int DISP_H = 142;
 static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
-static constexpr int ROW_H = 20;
+static constexpr int ROW_H = 24;
 static constexpr uint8_t ROW_COUNT = 4;
 
 static UiNavState g_state = UiNavState::HOME;
@@ -33,13 +32,12 @@ static lv_obj_t *g_rows[ROW_COUNT] = {nullptr};
 static lv_obj_t *g_row_labels[ROW_COUNT] = {nullptr};
 static uint8_t g_selected_row = 0;
 static lv_obj_t *g_led_color_screen = nullptr;
-static lv_obj_t *g_quick_alarm_screen = nullptr;
 static lv_obj_t *g_alarm_profiles_screen = nullptr;
 
 static const char *g_row_titles[ROW_COUNT] = {
-    "Time & Date",
-    "Alarm",
     "Alarm Profiles",
+    "Alarm Settings",
+    "Time & Date",
     "Display",
 };
 
@@ -47,7 +45,6 @@ static void route_to_home();
 static void route_to_main_settings();
 static void route_to_display();
 static void route_to_led_color(LedStrip strip);
-static void route_to_quick_alarm();
 static void route_to_home_page();
 static void route_to_alarm_profiles();
 
@@ -201,7 +198,7 @@ static void build_main_settings_screen() {
 
         lv_obj_t *label = lv_label_create(row);
         lv_label_set_text(label, g_row_titles[i]);
-        lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_16, 0);
         lv_obj_set_style_text_color(label, lv_color_white(), 0);
         lv_obj_align(label, LV_ALIGN_LEFT_MID, 4, 0);
         lv_obj_set_clickable(label, false);
@@ -224,6 +221,7 @@ static void route_to_home() {
 static void route_to_main_settings() {
     if (!g_main_screen) return;
     g_state = UiNavState::SETTINGS_MAIN;
+    g_selected_row = 0;
     update_row_focus();
     lv_screen_load(g_main_screen);
 }
@@ -249,13 +247,6 @@ static void route_to_led_color(LedStrip strip) {
     lv_screen_load(g_led_color_screen);
 }
 
-static void route_to_quick_alarm() {
-    if (!g_quick_alarm_screen) return;
-    ui_quick_alarm_on_enter();
-    g_state = UiNavState::QUICK_ALARM;
-    lv_screen_load(g_quick_alarm_screen);
-}
-
 static void route_to_home_page() {
     ui_home_page_menu_on_enter();
     g_state = UiNavState::SETTINGS_HOME_PAGE;
@@ -264,22 +255,22 @@ static void route_to_home_page() {
 
 static void route_to_child(uint8_t idx) {
     switch (idx) {
-        case 0: // Time & Date
-            if (ui_time_date_get_screen()) {
-                ui_time_date_on_enter();
-                g_state = UiNavState::SETTINGS_TIME_DATE;
-                lv_screen_load(ui_time_date_get_screen());
-            }
+        case 0: // Alarm Profiles
+            route_to_alarm_profiles();
             break;
-        case 1: // Alarm
+        case 1: // Alarm Settings
             if (ui_alarm_get_screen()) {
                 ui_alarm_on_enter();
                 g_state = UiNavState::SETTINGS_ALARM;
                 lv_screen_load(ui_alarm_get_screen());
             }
             break;
-        case 2: // Alarm Profiles
-            route_to_alarm_profiles();
+        case 2: // Time & Date
+            if (ui_time_date_get_screen()) {
+                ui_time_date_on_enter();
+                g_state = UiNavState::SETTINGS_TIME_DATE;
+                lv_screen_load(ui_time_date_get_screen());
+            }
             break;
         case 3: // Display
             if (!ui_display_get_screen()) {
@@ -307,8 +298,6 @@ void settings_menu_init(lv_obj_t *home_screen) {
     g_alarm_profiles_screen = ui_alarm_profiles_get_screen();
     ui_led_color_menu_init();
     g_led_color_screen = ui_led_color_menu_get_screen();
-    ui_quick_alarm_init();
-    g_quick_alarm_screen = ui_quick_alarm_get_screen();
     ui_home_page_menu_init();
     ui_display_init();
 }
@@ -327,10 +316,6 @@ void settings_menu_open_main() {
 
 void settings_menu_return_home() {
     route_to_home();
-}
-
-void settings_menu_open_quick_alarm() {
-    route_to_quick_alarm();
 }
 
 void settings_menu_handle_inputs(int32_t enc1_delta,
@@ -443,18 +428,6 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 enc2_pressed);
             if (action == UiLedColorAction::CANCEL || action == UiLedColorAction::ACCEPT) {
                 route_to_display();
-            }
-            return;
-        }
-
-        case UiNavState::QUICK_ALARM: {
-            const UiQuickAlarmAction action = ui_quick_alarm_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
-            if (action == UiQuickAlarmAction::CANCEL || action == UiQuickAlarmAction::ACCEPT) {
-                route_to_home();
             }
             return;
         }

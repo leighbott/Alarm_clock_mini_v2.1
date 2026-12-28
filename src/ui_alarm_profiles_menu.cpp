@@ -24,10 +24,20 @@ static constexpr int CONTENT_GAP_X = 4;
 static constexpr int MAIN_COL_START_X = CONTENT_PAD_X + PAGE_DOT_W;
 static constexpr int MAIN_COL_AVAILABLE_W = DISP_W - MAIN_COL_START_X - CONTENT_PAD_X;
 static constexpr int COL_W = (MAIN_COL_AVAILABLE_W - ((VISIBLE_COLS - 1) * CONTENT_GAP_X)) / VISIBLE_COLS;
-static constexpr int TITLE_H = 34;
-static constexpr int VALUE_W = 75;
-static constexpr int VALUE_H = 68;
-static constexpr int VALUE_Y = 36;
+static constexpr int TITLE_H = 22;
+static constexpr int ROW_W = 75;
+static constexpr int ROW_H = 36;
+static constexpr int ROW_GAP = 2;
+static constexpr int TIME_Y = TITLE_H + ROW_GAP;
+static constexpr int TOGGLE_Y = TIME_Y + ROW_H + ROW_GAP;
+
+static constexpr uint8_t TOTAL_ITEMS = FIELD_COUNT * 2; // 10 cursor positions: P0t..P4t, P4T..P0T
+
+// Profile editor sizing (matching alarm settings menu formatting)
+static constexpr int PF_TITLE_H = 34;
+static constexpr int PF_SHELL_W = 75;
+static constexpr int PF_SHELL_H = 68;
+static constexpr int PF_SHELL_Y = PF_TITLE_H + 2;
 
 static constexpr uint8_t ALARM_NAME_MAX = 10;
 static constexpr uint8_t KB_KEY_COUNT = 39;
@@ -40,13 +50,14 @@ static lv_obj_t *g_header_cancel_bg = nullptr;
 static lv_obj_t *g_header_accept_bg = nullptr;
 static lv_timer_t *g_header_flash_timer = nullptr;
 
-static lv_obj_t *g_value_widgets[VISIBLE_COLS] = {nullptr};
+static lv_obj_t *g_time_widgets[VISIBLE_COLS] = {nullptr};
+static lv_obj_t *g_time_labels[VISIBLE_COLS] = {nullptr};
+static lv_obj_t *g_toggle_widgets[VISIBLE_COLS] = {nullptr};
+static lv_obj_t *g_toggle_labels[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_title_labels[VISIBLE_COLS] = {nullptr};
-static lv_obj_t *g_value_labels[VISIBLE_COLS] = {nullptr};
-static lv_obj_t *g_value_arcs[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_level_dots[LEVEL_COUNT] = {nullptr};
 
-static uint8_t g_selected = 0;
+static uint8_t g_cursor = 0;           // 0-9 row-wise: P0time..P4time, P0toggle..P4toggle
 static bool g_enabled[FIELD_COUNT] = {false};
 
 // ── Profile editor state ───────────────────────────────────────────────────────
@@ -275,12 +286,12 @@ static void apply_header_base(lv_obj_t *screen, const char *title) {
         g_kb_header_accept_bg = accept_bg;
     }
 }
-// ── Value shell / column builders ──────────────────────────────────────────────
+// ── Row / column builders ─────────────────────────────────────────────────────
 
-static lv_obj_t *create_value_shell(lv_obj_t *parent, int x) {
+static lv_obj_t *create_row_shell(lv_obj_t *parent, int y) {
     lv_obj_t *widget = lv_obj_create(parent);
-    lv_obj_set_size(widget, VALUE_W, VALUE_H);
-    lv_obj_set_pos(widget, x + ((COL_W - VALUE_W) / 2), VALUE_Y);
+    lv_obj_set_size(widget, ROW_W, ROW_H);
+    lv_obj_set_pos(widget, (COL_W - ROW_W) / 2, y);
     lv_obj_set_style_bg_color(widget, lv_color_make(0x16, 0x16, 0x16), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(widget, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_radius(widget, 12, LV_PART_MAIN);
@@ -299,8 +310,7 @@ static lv_obj_t *create_value_shell(lv_obj_t *parent, int x) {
     return widget;
 }
 
-static void create_column_ex(lv_obj_t *parent, int x, lv_obj_t **out_widget, lv_obj_t **out_arc,
-                             lv_obj_t **out_title, lv_obj_t **out_label) {
+static void create_column(lv_obj_t *parent, int x, uint8_t slot) {
     lv_obj_t *col = lv_obj_create(parent);
     lv_obj_set_size(col, COL_W, CONTENT_H);
     lv_obj_set_pos(col, x, 0);
@@ -309,6 +319,7 @@ static void create_column_ex(lv_obj_t *parent, int x, lv_obj_t **out_widget, lv_
     lv_obj_set_style_pad_all(col, 0, 0);
     lv_obj_set_scrollable(col, false);
 
+    // Title label (alarm name)
     lv_obj_t *title_label = lv_label_create(col);
     lv_label_set_text(title_label, "-");
     lv_obj_set_size(title_label, COL_W, TITLE_H);
@@ -318,41 +329,31 @@ static void create_column_ex(lv_obj_t *parent, int x, lv_obj_t **out_widget, lv_
     lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 0);
     lv_obj_set_clickable(title_label, false);
     lv_obj_set_click_focusable(title_label, false);
+    g_title_labels[slot] = title_label;
 
-    lv_obj_t *widget = create_value_shell(col, 0);
+    // Time row
+    lv_obj_t *time_widget = create_row_shell(col, TIME_Y);
+    lv_obj_t *time_label = lv_label_create(time_widget);
+    lv_label_set_text(time_label, "--:--");
+    lv_obj_set_style_text_font(time_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(time_label, lv_color_white(), 0);
+    lv_obj_set_width(time_label, ROW_W - 8);
+    lv_obj_set_style_text_align(time_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(time_label);
+    g_time_widgets[slot] = time_widget;
+    g_time_labels[slot] = time_label;
 
-    lv_obj_t *arc = lv_arc_create(widget);
-    lv_obj_set_size(arc, 58, 58);
-    lv_obj_center(arc);
-    lv_arc_set_rotation(arc, 270);
-    lv_arc_set_bg_angles(arc, 0, 360);
-    lv_arc_set_range(arc, 0, 100);
-    lv_arc_set_mode(arc, LV_ARC_MODE_NORMAL);
-    lv_obj_set_style_arc_width(arc, 8, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(arc, lv_color_make(0x34, 0x34, 0x34), LV_PART_MAIN);
-    lv_obj_set_style_arc_width(arc, 8, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(arc, lv_color_make(0x4D, 0xB1, 0xFF), LV_PART_INDICATOR);
-    lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
-    lv_obj_set_clickable(arc, false);
-    lv_obj_set_scrollable(arc, false);
-
-    lv_obj_t *value_label = lv_label_create(widget);
-    lv_label_set_text(value_label, "-");
-    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(value_label, lv_color_white(), 0);
-    lv_obj_set_width(value_label, VALUE_W - 8);
-    lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(value_label);
-
-    *out_widget = widget;
-    *out_arc = arc;
-    *out_title = title_label;
-    *out_label = value_label;
-}
-
-static void create_column(lv_obj_t *parent, int x, uint8_t slot) {
-    create_column_ex(parent, x, &g_value_widgets[slot], &g_value_arcs[slot],
-                     &g_title_labels[slot], &g_value_labels[slot]);
+    // Toggle row
+    lv_obj_t *toggle_widget = create_row_shell(col, TOGGLE_Y);
+    lv_obj_t *toggle_label = lv_label_create(toggle_widget);
+    lv_label_set_text(toggle_label, "OFF");
+    lv_obj_set_style_text_font(toggle_label, &lv_font_montserrat_16, 0);
+    lv_obj_set_style_text_color(toggle_label, lv_color_white(), 0);
+    lv_obj_set_width(toggle_label, ROW_W - 8);
+    lv_obj_set_style_text_align(toggle_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(toggle_label);
+    g_toggle_widgets[slot] = toggle_widget;
+    g_toggle_labels[slot] = toggle_label;
 }
 
 static void create_level_dots(lv_obj_t *parent) {
@@ -374,16 +375,38 @@ static void create_level_dots(lv_obj_t *parent) {
 }
 // ── Grid view: profile display ─────────────────────────────────────────────────
 
+// Map cursor position (0-9) to profile index (0-4)
+// Cursor 0-4 = time rows left to right, 5-9 = toggle rows left to right
+static uint8_t cursor_profile() {
+    return (g_cursor <= 4) ? g_cursor : (uint8_t)(g_cursor - 5);
+}
+
+static bool cursor_is_toggle() {
+    return g_cursor >= 5;
+}
+
 static uint8_t window_start() {
-    return (uint8_t)((g_selected / VISIBLE_COLS) * VISIBLE_COLS);
+    return (uint8_t)((cursor_profile() / VISIBLE_COLS) * VISIBLE_COLS);
 }
 
 static void update_focus() {
     const uint8_t start = window_start();
+    const uint8_t cursor_p = cursor_profile();
+    const bool cursor_tog = cursor_is_toggle();
+
     for (uint8_t i = 0; i < VISIBLE_COLS; ++i) {
-        if (!g_value_widgets[i]) continue;
-        if ((uint8_t)(start + i) == g_selected) lv_obj_add_state(g_value_widgets[i], LV_STATE_FOCUSED);
-        else lv_obj_clear_state(g_value_widgets[i], LV_STATE_FOCUSED);
+        if (!g_time_widgets[i] || !g_toggle_widgets[i]) continue;
+        const bool is_selected = ((uint8_t)(start + i) == cursor_p);
+        if (is_selected && !cursor_tog) {
+            lv_obj_add_state(g_time_widgets[i], LV_STATE_FOCUSED);
+            lv_obj_clear_state(g_toggle_widgets[i], LV_STATE_FOCUSED);
+        } else if (is_selected && cursor_tog) {
+            lv_obj_clear_state(g_time_widgets[i], LV_STATE_FOCUSED);
+            lv_obj_add_state(g_toggle_widgets[i], LV_STATE_FOCUSED);
+        } else {
+            lv_obj_clear_state(g_time_widgets[i], LV_STATE_FOCUSED);
+            lv_obj_clear_state(g_toggle_widgets[i], LV_STATE_FOCUSED);
+        }
     }
 
     for (uint8_t i = 0; i < LEVEL_COUNT; ++i) {
@@ -401,33 +424,35 @@ static void update_widgets() {
 
     for (uint8_t slot = 0; slot < VISIBLE_COLS; ++slot) {
         const uint8_t idx = (uint8_t)(start + slot);
-        if (!g_value_widgets[slot] || !g_title_labels[slot] || !g_value_labels[slot] || !g_value_arcs[slot]) continue;
+        if (!g_time_widgets[slot] || !g_toggle_widgets[slot] || !g_title_labels[slot] || !g_time_labels[slot] || !g_toggle_labels[slot]) continue;
 
         if (idx >= FIELD_COUNT) {
             lv_label_set_text(g_title_labels[slot], "");
-            lv_label_set_text(g_value_labels[slot], "");
-            lv_obj_set_hidden(g_value_arcs[slot], true);
-            lv_obj_set_style_bg_opa(g_value_widgets[slot], LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_label_set_text(g_time_labels[slot], "");
+            lv_label_set_text(g_toggle_labels[slot], "");
+            lv_obj_set_style_bg_opa(g_time_widgets[slot], LV_OPA_TRANSP, LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(g_toggle_widgets[slot], LV_OPA_TRANSP, LV_PART_MAIN);
             continue;
         }
 
-        lv_obj_set_style_bg_opa(g_value_widgets[slot], LV_OPA_COVER, LV_PART_MAIN);
-        lv_obj_set_hidden(g_value_arcs[slot], true);
-        lv_obj_set_style_text_font(g_value_labels[slot], &lv_font_montserrat_16, 0);
+        lv_obj_set_style_bg_opa(g_time_widgets[slot], LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(g_toggle_widgets[slot], LV_OPA_COVER, LV_PART_MAIN);
 
-        char title_buf[16];
-        std::snprintf(title_buf, sizeof(title_buf), "\n%s", settings.alarm_profiles[idx].name);
-        lv_label_set_text(g_title_labels[slot], title_buf);
+        // Title (alarm name)
+        lv_label_set_text(g_title_labels[slot], settings.alarm_profiles[idx].name);
 
-        char value[32];
-        std::snprintf(value, sizeof(value), "%02u:%02u\n%s",
+        // Time row
+        char time_str[8];
+        std::snprintf(time_str, sizeof(time_str), "%02u:%02u",
                       (unsigned)settings.alarm_profiles[idx].hour,
-                      (unsigned)settings.alarm_profiles[idx].minute,
-                      g_enabled[idx] ? "ON" : "OFF");
+                      (unsigned)settings.alarm_profiles[idx].minute);
+        lv_label_set_text(g_time_labels[slot], time_str);
+        lv_obj_set_style_bg_color(g_time_widgets[slot], lv_color_make(0x16, 0x16, 0x16), LV_PART_MAIN);
 
-        lv_color_t shell = g_enabled[idx] ? lv_color_make(0x00, 0x9A, 0x3A) : lv_color_make(0xB0, 0x20, 0x20);
-        lv_obj_set_style_bg_color(g_value_widgets[slot], shell, LV_PART_MAIN);
-        lv_label_set_text(g_value_labels[slot], value);
+        // Toggle row
+        lv_label_set_text(g_toggle_labels[slot], g_enabled[idx] ? "ON" : "OFF");
+        lv_color_t toggle_color = g_enabled[idx] ? lv_color_make(0x00, 0x9A, 0x3A) : lv_color_make(0xB0, 0x20, 0x20);
+        lv_obj_set_style_bg_color(g_toggle_widgets[slot], toggle_color, LV_PART_MAIN);
     }
 
     update_focus();
@@ -455,7 +480,7 @@ static void render_profile() {
         lv_obj_set_style_bg_color(g_pf_widgets[i], lv_color_make(0x16, 0x16, 0x16), LV_PART_MAIN);
 
         if (i == 0) {
-            lv_obj_set_style_text_font(g_pf_labels[i], &lv_font_montserrat_16, 0);
+            lv_obj_set_style_text_font(g_pf_labels[i], &lv_font_montserrat_20, 0);
             lv_obj_set_style_text_color(g_pf_labels[i], lv_color_make(0x6D, 0xC4, 0xFF), 0);
             lv_label_set_text(g_pf_labels[i], g_profile_edit.name);
         } else {
@@ -469,9 +494,82 @@ static void render_profile() {
             lv_label_set_text(g_pf_labels[i], value);
         }
 
+        // Ensure label is drawn on top of the arc
+        lv_obj_move_foreground(g_pf_labels[i]);
+
         if (i == g_profile_sel) lv_obj_add_state(g_pf_widgets[i], LV_STATE_FOCUSED);
         else lv_obj_clear_state(g_pf_widgets[i], LV_STATE_FOCUSED);
     }
+}
+
+static void create_pf_column(lv_obj_t *parent, int x,
+                             lv_obj_t **out_widget, lv_obj_t **out_arc,
+                             lv_obj_t **out_title, lv_obj_t **out_label) {
+    lv_obj_t *col = lv_obj_create(parent);
+    lv_obj_set_size(col, COL_W, CONTENT_H);
+    lv_obj_set_pos(col, x, 0);
+    lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(col, 0, 0);
+    lv_obj_set_style_pad_all(col, 0, 0);
+    lv_obj_set_scrollable(col, false);
+
+    lv_obj_t *title_label = lv_label_create(col);
+    lv_label_set_text(title_label, "-");
+    lv_obj_set_size(title_label, COL_W, PF_TITLE_H);
+    lv_obj_set_style_text_font(title_label, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(title_label, lv_color_make(0xD0, 0xD0, 0xD0), 0);
+    lv_obj_set_style_text_align(title_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_set_clickable(title_label, false);
+    lv_obj_set_click_focusable(title_label, false);
+
+    lv_obj_t *widget = lv_obj_create(col);
+    lv_obj_set_size(widget, PF_SHELL_W, PF_SHELL_H);
+    lv_obj_set_pos(widget, (COL_W - PF_SHELL_W) / 2, PF_SHELL_Y);
+    lv_obj_set_style_bg_color(widget, lv_color_make(0x16, 0x16, 0x16), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(widget, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(widget, 12, LV_PART_MAIN);
+    lv_obj_set_style_border_width(widget, 1, LV_PART_MAIN);
+    lv_obj_set_style_border_color(widget, lv_color_make(0x3A, 0x3A, 0x3A), LV_PART_MAIN);
+    lv_obj_set_style_outline_width(widget, 0, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(widget, 0, LV_PART_MAIN);
+    lv_obj_set_scrollable(widget, false);
+
+    lv_obj_set_style_border_width(widget, 3, LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_border_color(widget, lv_color_white(), LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_width(widget, 1, LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_color(widget, lv_color_white(), LV_PART_MAIN | LV_STATE_FOCUSED);
+    lv_obj_set_style_outline_opa(widget, LV_OPA_70, LV_PART_MAIN | LV_STATE_FOCUSED);
+
+    // Arc created first so label sits on top
+    lv_obj_t *arc = lv_arc_create(widget);
+    lv_obj_set_size(arc, PF_SHELL_H - 10, PF_SHELL_H - 10);
+    lv_obj_center(arc);
+    lv_arc_set_rotation(arc, 270);
+    lv_arc_set_bg_angles(arc, 0, 360);
+    lv_arc_set_range(arc, 0, 100);
+    lv_arc_set_mode(arc, LV_ARC_MODE_NORMAL);
+    lv_obj_set_style_arc_width(arc, 8, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(arc, lv_color_make(0x34, 0x34, 0x34), LV_PART_MAIN);
+    lv_obj_set_style_arc_width(arc, 8, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_color(arc, lv_color_make(0x4D, 0xB1, 0xFF), LV_PART_INDICATOR);
+    lv_obj_remove_style(arc, nullptr, LV_PART_KNOB);
+    lv_obj_set_clickable(arc, false);
+    lv_obj_set_scrollable(arc, false);
+
+    // Label created after arc so it draws on top
+    lv_obj_t *value_label = lv_label_create(widget);
+    lv_label_set_text(value_label, "-");
+    lv_obj_set_style_text_font(value_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(value_label, lv_color_white(), 0);
+    lv_obj_set_width(value_label, PF_SHELL_W - 8);
+    lv_obj_set_style_text_align(value_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(value_label);
+
+    *out_widget = widget;
+    *out_arc = arc;
+    *out_title = title_label;
+    *out_label = value_label;
 }
 
 static void build_profile_screen() {
@@ -493,7 +591,7 @@ static void build_profile_screen() {
     lv_obj_set_scrollable(content, false);
 
     for (uint8_t i = 0; i < 3; ++i) {
-        create_column_ex(content, MAIN_COL_START_X + i * (COL_W + CONTENT_GAP_X),
+        create_pf_column(content, MAIN_COL_START_X + i * (COL_W + CONTENT_GAP_X),
                          &g_pf_widgets[i], &g_pf_arcs[i], &g_pf_titles[i], &g_pf_labels[i]);
         lv_label_set_long_mode(g_pf_labels[i], LV_LABEL_LONG_MODE_CLIP);
     }
@@ -520,6 +618,8 @@ static void close_profile_window(bool apply_changes) {
         alarm_manager_validate_and_arm();
     }
     g_profile_open = false;
+    // Keep cursor on the edited profile's time row
+    g_cursor = g_profile_idx;
     lv_screen_load(g_screen);
     update_widgets();
 }
@@ -687,7 +787,7 @@ void ui_alarm_profiles_on_enter() {
     for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
         g_enabled[i] = settings.alarm_profiles[i].enabled;
     }
-    g_selected = 0;
+    g_cursor = 0;
     g_profile_open = false;
     g_kb_open = false;
     hide_header_flash();
@@ -776,27 +876,36 @@ UiAlarmProfilesAction ui_alarm_profiles_handle_inputs(int32_t enc1_delta,
         return UiAlarmProfilesAction::NONE;
     }
 
-    if (enc2_pressed) {
-        trigger_header_flash(true);
-        save_enabled_to_storage();
-        queue_action_after_flash(UiAlarmProfilesAction::ACCEPT);
-        return UiAlarmProfilesAction::NONE;
-    }
-
     if (enc1_delta != 0) {
+        // Clockwise: top row L→R, then bottom row R→L, then loop
         const int8_t direction = (enc1_delta > 0) ? 1 : -1;
         int32_t steps = (enc1_delta > 0) ? enc1_delta : -enc1_delta;
         while (steps-- > 0) {
-            int16_t next = (int16_t)g_selected + direction;
-            if (next < 0) next = FIELD_COUNT - 1;
-            if (next >= FIELD_COUNT) next = 0;
-            g_selected = (uint8_t)next;
+            int16_t next = (int16_t)g_cursor + direction;
+            if (next < 0) next = TOTAL_ITEMS - 1;
+            if (next >= TOTAL_ITEMS) next = 0;
+            g_cursor = (uint8_t)next;
         }
+        update_widgets();
+        return UiAlarmProfilesAction::NONE;
     }
 
     if (enc2_delta != 0) {
-        // Encoder 2 delta opens the profile editor
-        open_profile_window(g_selected);
+        // Right encoder rotate: activate focused item
+        if (cursor_is_toggle()) {
+            // CW = ON, CCW = OFF (in-memory only; saved on Accept)
+            g_enabled[cursor_profile()] = (enc2_delta > 0);
+        } else {
+            open_profile_window(cursor_profile());
+        }
+        update_widgets();
+        return UiAlarmProfilesAction::NONE;
+    }
+
+    if (enc2_pressed) {
+        save_enabled_to_storage();
+        trigger_header_flash(true);
+        queue_action_after_flash(UiAlarmProfilesAction::ACCEPT);
         return UiAlarmProfilesAction::NONE;
     }
 
