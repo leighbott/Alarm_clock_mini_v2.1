@@ -23,6 +23,10 @@ void        ui_main_screen_get_element_pos(uint8_t index, int16_t *x, int16_t *y
 void        ui_main_screen_set_element_pos(uint8_t index, int16_t x, int16_t y);
 bool        ui_main_screen_get_element_visible(uint8_t index);
 void        ui_main_screen_set_element_visible(uint8_t index, bool visible);
+
+// Nap countdown label (home element index 5) refresh and arrangement-tool preview.
+void        ui_main_screen_refresh_nap();
+void        ui_main_screen_set_nap_preview(bool enabled);
 uint16_t    ui_main_screen_get_element_color(uint8_t index); // resolved RGB565 (never sentinel)
 void        ui_main_screen_set_element_color(uint8_t index, uint16_t color_rgb565); // 0xFFFF = default
 

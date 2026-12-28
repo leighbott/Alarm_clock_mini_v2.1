@@ -26,6 +26,13 @@ void alarm_manager_validate_and_arm();
 // Plays the alarm immediately with current settings; does not alter schedules.
 void alarm_manager_start_test();
 
+// Starts/replaces a nap countdown. Duration must be 1, 5..60 by 5, or 70..180 by 10 minutes.
+// Active nap countdown is runtime-only and is cleared by whichever alarm flow starts next.
+bool alarm_manager_start_nap_timer(uint16_t duration_min);
+void alarm_manager_cancel_nap_timer();
+bool alarm_manager_is_nap_timer_active();
+uint32_t alarm_manager_get_nap_timer_remaining_sec();
+
 AlarmState alarm_manager_get_state();
 bool alarm_manager_is_alarm_active();
 bool alarm_manager_is_alarm_screen_visible();

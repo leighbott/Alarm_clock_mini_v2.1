@@ -146,6 +146,25 @@ static void load_other() {
 static void save_other() {
 }
 
+static bool is_valid_nap_duration(uint16_t minutes) {
+    return minutes == 1U ||
+           (minutes >= 5 && minutes <= 60 && (minutes % 5U) == 0U) ||
+           (minutes >= 70 && minutes <= 180 && (minutes % 10U) == 0U);
+}
+
+static void load_nap() {
+    settings.nap_duration_min = prefs.getUShort("nap_min", settings.nap_duration_min);
+    if (!is_valid_nap_duration(settings.nap_duration_min)) {
+        settings.nap_duration_min = 20;
+    }
+}
+
+static void save_nap() {
+    if (is_valid_nap_duration(settings.nap_duration_min)) {
+        prefs.putUShort("nap_min", settings.nap_duration_min);
+    }
+}
+
 static void load_home_page() {
     char key[16];
     for (uint8_t i = 0; i < UI_HOME_ELEMENT_COUNT; ++i) {
@@ -220,6 +239,7 @@ void storage_manager_init() {
     settings.led2_hue             = 0;
     settings.led2_sat             = 100;
     settings.auto_led_off_min     = 10;
+    settings.nap_duration_min     = 20;
     for (uint8_t i = 0; i < UI_HOME_ELEMENT_COUNT; ++i) {
         settings.home_elements[i].font_size = 0;
         settings.home_elements[i].x = -1;
@@ -235,6 +255,7 @@ void storage_manager_init() {
     storage_manager_load_display();
     load_leds();
     load_other();
+    load_nap();
     load_home_page();
 
     Serial.println("Storage: settings loaded from NVS");
@@ -249,6 +270,7 @@ void storage_manager_save_all() {
     save_display();
     save_leds();
     save_other();
+    save_nap();
 }
 
 void storage_manager_save_alarm() {
@@ -265,4 +287,8 @@ void storage_manager_save_leds() {
 
 void storage_manager_save_other() {
     save_other();
+}
+
+void storage_manager_save_nap() {
+    save_nap();
 }

@@ -21,6 +21,7 @@ static lv_obj_t *lbl_secs     = nullptr;   // "56"
 static lv_obj_t *lbl_date     = nullptr;   // "14th Jul"
 static lv_obj_t *lbl_dow      = nullptr;   // "Monday,"
 static lv_obj_t *lbl_alarm    = nullptr;   // "[bell] 7:00 am  in 14h, 26m" / "[bell]  OFF"
+static lv_obj_t *lbl_nap      = nullptr;   // "Nap 25m" / "Nap 1h 20m"
 static lv_obj_t *lbl_temp     = nullptr;   // "23.4°C"
 static lv_obj_t *lbl_hum      = nullptr;   // "48%"
 static lv_obj_t *lbl_ldr_raw  = nullptr;   // "LDR: 4095"
@@ -38,15 +39,16 @@ static int16_t g_dow_anchor_x = 0;
 static int16_t g_dow_anchor_y = 0;
 
 static constexpr uint8_t ELEMENT_DOW = 10;
+static constexpr uint8_t ELEMENT_NAP = 5;
+static bool g_nap_preview_active = false;
 
 // ── Customizable element registry (Home Page menu) ───────────────────────────
-// Index 5 was "Time Until"; it is now part of the Alarm label (index 4), on the same line.
-// The slot is kept (no widget, empty name) so saved NVS indices for elements 6..10
-// don't shift.
+// Index 5 (formerly "Time Until") is now the Nap Timer label; reusing it keeps
+// saved NVS indices for elements 6..10 unchanged.
 static lv_obj_t   *g_elements[UI_HOME_ELEMENT_COUNT_MAIN]   = {nullptr};
 static const char  *g_element_names[UI_HOME_ELEMENT_COUNT_MAIN] = {
     "Time", "AM/PM", "Seconds", "Day/Month", "Alarm",
-    "", "Temperature", "Humidity", "Brightness", "LDR Raw",
+    "Nap Timer", "Temperature", "Humidity", "Brightness", "LDR Raw",
     "Weekday",
 };
 static uint8_t g_element_font_size[UI_HOME_ELEMENT_COUNT_MAIN] = {0};
@@ -55,15 +57,15 @@ static uint16_t g_element_color[UI_HOME_ELEMENT_COUNT_MAIN] = {0};
 static bool     g_element_color_customized[UI_HOME_ELEMENT_COUNT_MAIN] = {false};
 
 static const uint8_t g_factory_font_size[UI_HOME_ELEMENT_COUNT_MAIN] = {
-    32, 20, 20, 20, 16, 16, 16, 16, 16, 16,
+    32, 20, 20, 20, 16, 24, 16, 16, 16, 16,
     20,
 };
 static const int16_t g_factory_x[UI_HOME_ELEMENT_COUNT_MAIN] = {
-    0, 150, 105, 130, 0, 100, 190, 270, 0, 90,
+    0, 150, 105, 130, 0, 215, 190, 270, 0, 90,
     0,
 };
 static const int16_t g_factory_y[UI_HOME_ELEMENT_COUNT_MAIN] = {
-    0, 8, 8, 38, 62, 70, 70, 70, 100, 100,
+    0, 8, 8, 38, 62, 10, 70, 70, 100, 100,
     38,
 };
 
@@ -151,6 +153,16 @@ static void reposition_dow_anchor() {
     lv_obj_set_pos(lbl_dow, (int16_t)(g_dow_anchor_x - w), (int16_t)(g_dow_anchor_y - h));
 }
 
+static void apply_element_visibility(uint8_t index) {
+    if (index >= UI_HOME_ELEMENT_COUNT_MAIN || !g_elements[index]) return;
+    bool visible = g_element_visible[index];
+    if (index == ELEMENT_NAP) {
+        // User ON/OFF controls whether nap text may appear; countdown/preview controls runtime presence.
+        visible = visible && (g_nap_preview_active || alarm_manager_is_nap_timer_active());
+    }
+    lv_obj_set_hidden(g_elements[index], !visible);
+}
+
 static void rgb565_to_hex(uint16_t v, char *out /* buffer of at least 7 bytes */) {
     uint8_t r = (uint8_t)((v >> 8) & 0xF8); r |= (uint8_t)(r >> 5);
     uint8_t g = (uint8_t)((v >> 3) & 0xFC); g |= (uint8_t)(g >> 6);
@@ -232,6 +244,12 @@ void ui_main_screen_init() {
     lv_obj_set_style_text_color(lbl_ldr_raw, COL_DIM, 0);
     lv_obj_align(lbl_ldr_raw, LV_ALIGN_BOTTOM_RIGHT, -10, -4);
 
+    lbl_nap = lv_label_create(scr);
+    lv_label_set_text(lbl_nap, "Nap 20m");
+    lv_obj_set_style_text_font(lbl_nap, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_text_color(lbl_nap, COL_ACCENT, 0);
+    lv_obj_align(lbl_nap, LV_ALIGN_TOP_LEFT, 215, 10);
+
     // Register elements and snapshot their resolved layout as hardcoded x/y — all
     // future moves use lv_obj_set_pos() directly instead of relative alignment.
     g_elements[0] = lbl_time;
@@ -239,7 +257,7 @@ void ui_main_screen_init() {
     g_elements[2] = lbl_secs;
     g_elements[3] = lbl_date;
     g_elements[4] = lbl_alarm;
-    g_elements[5] = nullptr; // retired "Time Until" slot, now the Alarm label's second line
+    g_elements[5] = lbl_nap; // repurposed former "Time Until" NVS slot
     g_elements[6] = lbl_temp;
     g_elements[7] = lbl_hum;
     g_elements[8] = lbl_brightness;
@@ -252,7 +270,7 @@ void ui_main_screen_init() {
         g_element_font_size[i] = g_factory_font_size[i];
         lv_obj_set_style_text_font(obj, font_for_size(g_factory_font_size[i]), 0);
         lv_obj_set_style_transform_scale(obj, transform_scale_for_size(g_factory_font_size[i]), 0);
-        lv_obj_set_style_text_color(obj, COL_PRIMARY, 0);
+        lv_obj_set_style_text_color(obj, (i == ELEMENT_NAP) ? COL_ACCENT : COL_PRIMARY, 0);
 
         if (i == ELEMENT_DOW) {
             g_dow_anchor_x = g_factory_x[i];
@@ -271,6 +289,7 @@ void ui_main_screen_init() {
     }
     ui_main_screen_set_background_color(storage_manager_get().home_background_color_rgb565);
     ui_main_screen_apply_customization();
+    ui_main_screen_refresh_nap();
 }
 
 // ── Update (call every second) ────────────────────────────────────────────────
@@ -368,6 +387,8 @@ void ui_main_screen_update() {
 
     snprintf(buf, sizeof(buf), "LDR: %04u", brightness_manager_get_last_ldr_raw());
     lv_label_set_text(lbl_ldr_raw, buf);
+
+    ui_main_screen_refresh_nap();
 }
 
 lv_obj_t *ui_main_screen_get_screen() {
@@ -433,7 +454,40 @@ bool ui_main_screen_get_element_visible(uint8_t index) {
 void ui_main_screen_set_element_visible(uint8_t index, bool visible) {
     if (index >= UI_HOME_ELEMENT_COUNT_MAIN || !g_elements[index]) return;
     g_element_visible[index] = visible;
-    lv_obj_set_hidden(g_elements[index], !visible);
+    apply_element_visibility(index);
+}
+
+void ui_main_screen_set_nap_preview(bool enabled) {
+    g_nap_preview_active = enabled;
+    ui_main_screen_refresh_nap();
+}
+
+void ui_main_screen_refresh_nap() {
+    if (!lbl_nap) return;
+
+    if (alarm_manager_is_nap_timer_active()) {
+        const uint32_t remaining_sec = alarm_manager_get_nap_timer_remaining_sec();
+        uint32_t minutes = (remaining_sec + 59U) / 60U; // round up: never 0m while time remains
+        if (minutes == 0U) minutes = 1U;
+        const uint32_t h = minutes / 60U;
+        const uint32_t m = minutes % 60U;
+
+        char buf[32];
+        if (h > 0U) {
+            if (m > 0U) {
+                snprintf(buf, sizeof(buf), "Nap %luh %lum", (unsigned long)h, (unsigned long)m);
+            } else {
+                snprintf(buf, sizeof(buf), "Nap %luh", (unsigned long)h);
+            }
+        } else {
+            snprintf(buf, sizeof(buf), "Nap %lum", (unsigned long)m);
+        }
+        lv_label_set_text(lbl_nap, buf);
+    } else if (g_nap_preview_active) {
+        lv_label_set_text(lbl_nap, "Nap 20m");
+    }
+
+    apply_element_visibility(ELEMENT_NAP);
 }
 
 uint16_t ui_main_screen_get_element_color(uint8_t index) {

@@ -33,8 +33,12 @@ static bool g_auto_loud_triggered = false;
 static uint32_t g_last_match_stamp = 0;
 static uint32_t g_skip_stamp = 0;
 static bool g_is_test = false;
+static bool g_nap_timer_active = false;
+static uint32_t g_nap_start_ms = 0;
+static uint32_t g_nap_duration_ms = 0;
 static uint32_t g_beep_stop_ms = 0;
 static constexpr uint32_t REJECT_BEEP_MS = 500U;
+static constexpr uint16_t NO_RAMP_OVERRIDE = 0xFFFFU;
 static uint32_t g_snooze_until_epoch = 0;
 static constexpr uint32_t TAP_SNOOZE_MS = 300U;
 static uint32_t g_alarm_target_epoch = 0;
@@ -258,10 +262,23 @@ static void stop_alarm(bool return_home, bool leave_back_at_end) {
     }
 }
 
-static void start_alarm_flow(uint32_t target_epoch, bool skip_ramp, bool immediate_ramp_start) {
+static void start_alarm_flow(uint32_t target_epoch,
+                             bool skip_ramp,
+                             bool immediate_ramp_start,
+                             uint16_t vol_ramp_override_min = NO_RAMP_OVERRIDE,
+                             uint16_t sun_ramp_override_min = NO_RAMP_OVERRIDE) {
     const AppSettings &s = storage_manager_get();
 
-    capture_pre_alarm_outputs();
+    // Whichever alarm flow starts most recently supersedes a pending nap countdown.
+    g_nap_timer_active = false;
+
+    const bool replacing_active_flow = (g_state == AlarmState::RAMP_UP || g_state == AlarmState::ACTIVE);
+    if (replacing_active_flow) {
+        // Keep the original pre-alarm baseline so dismissing still restores user levels.
+        audio_manager_stop();
+    } else {
+        capture_pre_alarm_outputs();
+    }
 
     led_manager_set_hue_sat_front(s.led1_hue, s.led1_sat);
     led_manager_set_hue_sat_back(s.led2_hue, s.led2_sat);
@@ -271,8 +288,14 @@ static void start_alarm_flow(uint32_t target_epoch, bool skip_ramp, bool immedia
     g_active_start_ms = 0;
     g_auto_loud_start_ms = 0;
     g_auto_loud_triggered = false;
-    g_flow_vol_ramp_min = skip_ramp ? 0 : clamp_u16(s.alarm_vol_ramp_min, 0, 30);
-    g_flow_sun_ramp_min = skip_ramp ? 0 : clamp_u16(s.alarm_sun_ramp_min, 0, 30);
+    const uint16_t vol_ramp_min = (vol_ramp_override_min != NO_RAMP_OVERRIDE)
+        ? clamp_u16(vol_ramp_override_min, 0, 30)
+        : clamp_u16(s.alarm_vol_ramp_min, 0, 30);
+    const uint16_t sun_ramp_min = (sun_ramp_override_min != NO_RAMP_OVERRIDE)
+        ? clamp_u16(sun_ramp_override_min, 0, 30)
+        : clamp_u16(s.alarm_sun_ramp_min, 0, 30);
+    g_flow_vol_ramp_min = skip_ramp ? 0 : vol_ramp_min;
+    g_flow_sun_ramp_min = skip_ramp ? 0 : sun_ramp_min;
     g_flow_end_volume = clamp_u8(s.alarm_volume, 0, 100);
     g_flow_end_led = clamp_u8(s.alarm_end_brightness, 0, 255);
     g_flow_immediate_ramp_start = immediate_ramp_start && !skip_ramp;
@@ -301,6 +324,22 @@ static void start_alarm_flow(uint32_t target_epoch, bool skip_ramp, bool immedia
                                       clamp_u16(s.snooze_duration_min, 1, 120));
     ui_alarm_active_window_set_hold_progress(0.0f);
     ui_alarm_active_window_show();
+}
+
+static void update_nap_timer(uint32_t now_ms) {
+    if (!g_nap_timer_active) return;
+    if ((uint32_t)(now_ms - g_nap_start_ms) < g_nap_duration_ms) return;
+
+    g_nap_timer_active = false;
+    // Wake ramps begin at the nap end time and reach targets one minute later.
+    g_is_test = false;
+    start_alarm_flow(rtc_manager_get_time().unixtime(), false, true, 1U, 1U);
+}
+
+static bool is_valid_nap_duration_min(uint16_t duration_min) {
+    return duration_min == 1U ||
+           (duration_min >= 5 && duration_min <= 60 && (duration_min % 5U) == 0U) ||
+           (duration_min >= 70 && duration_min <= 180 && (duration_min % 10U) == 0U);
 }
 
 static void maybe_complete_once_alarm_for_today(const DateTime &now, uint8_t profile) {
@@ -416,6 +455,9 @@ void alarm_manager_check_trigger() {
 
 void alarm_manager_update(bool enc1_held, bool enc2_held) {
     const AppSettings &s = storage_manager_get();
+    const uint32_t now_ms = millis();
+
+    update_nap_timer(now_ms);
 
     if (g_beep_stop_ms != 0 && (int32_t)(millis() - g_beep_stop_ms) >= 0) {
         g_beep_stop_ms = 0;
@@ -428,7 +470,6 @@ void alarm_manager_update(bool enc1_held, bool enc2_held) {
         return;
     }
 
-    const uint32_t now_ms = millis();
     ui_alarm_active_window_update_clock();
 
     const bool any_held = enc1_held || enc2_held;
@@ -611,4 +652,32 @@ void alarm_manager_start_test() {
     }
     g_is_test = true;
     start_alarm_flow(rtc_manager_get_time().unixtime(), false, true);
+}
+
+bool alarm_manager_start_nap_timer(uint16_t duration_min) {
+    if (!is_valid_nap_duration_min(duration_min)) {
+        return false;
+    }
+    g_nap_duration_ms = (uint32_t)duration_min * 60U * 1000U;
+    g_nap_start_ms = millis();
+    g_nap_timer_active = true;
+    return true;
+}
+
+void alarm_manager_cancel_nap_timer() {
+    g_nap_timer_active = false;
+    g_nap_start_ms = 0;
+    g_nap_duration_ms = 0;
+}
+
+bool alarm_manager_is_nap_timer_active() {
+    return g_nap_timer_active;
+}
+
+uint32_t alarm_manager_get_nap_timer_remaining_sec() {
+    if (!g_nap_timer_active) return 0;
+    const uint32_t elapsed_ms = (uint32_t)(millis() - g_nap_start_ms);
+    if (elapsed_ms >= g_nap_duration_ms) return 0;
+    const uint32_t remaining_ms = g_nap_duration_ms - elapsed_ms;
+    return (remaining_ms + 999U) / 1000U;
 }

@@ -60,6 +60,9 @@ struct AppSettings {
     uint8_t  led2_sat;               // 0–100 %
     uint16_t auto_led_off_min;       // inactivity timeout in minutes, 10–360
 
+    // Nap timer (last started duration; active countdown is runtime-only)
+    uint16_t nap_duration_min;
+
     // Home page customization
     UiElementConfig home_elements[UI_HOME_ELEMENT_COUNT];
     uint16_t        home_background_color_rgb565;
@@ -76,5 +79,6 @@ void              storage_manager_load_display();      // display fields only
 void              storage_manager_save_display();      // display fields only
 void              storage_manager_save_leds();         // LED fields only
 void              storage_manager_save_other();        // Other-menu fields
+void              storage_manager_save_nap();          // last started nap duration
 void              storage_manager_save_home_element(uint8_t index); // one home-page element
 void              storage_manager_save_home_background();

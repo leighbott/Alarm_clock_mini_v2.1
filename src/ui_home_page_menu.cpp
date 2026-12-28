@@ -18,9 +18,9 @@ static constexpr int POS_STEP = 2; // px per encoder detent
 static constexpr int POS_LIMIT_X = 800; // allow moving elements off the visible display
 static constexpr int POS_LIMIT_Y = 400;
 
-// Element 5 ("Time Until") was merged into the Alarm label (element 4) and no longer
-// exists as a widget, so it is not listed. Its NVS slot is kept so indices don't shift.
-static constexpr uint8_t ELEMENT_ROW_COUNT = UI_HOME_ELEMENT_COUNT_MAIN - 1;
+// Element 5 is the Nap Timer label, reusing the retired "Time Until" NVS slot.
+static constexpr uint8_t NAP_ELEMENT_INDEX = 5;
+static constexpr uint8_t ELEMENT_ROW_COUNT = UI_HOME_ELEMENT_COUNT_MAIN;
 static constexpr uint8_t BACKGROUND_INDEX = ELEMENT_ROW_COUNT;
 static constexpr uint8_t RESET_ALL_INDEX = BACKGROUND_INDEX + 1;
 static constexpr uint8_t ROW_COUNT = RESET_ALL_INDEX + 1;
@@ -28,12 +28,12 @@ static constexpr uint8_t ROW_COUNT = RESET_ALL_INDEX + 1;
 // List display order for the movable elements (storage/element index values).
 // "Weekday" (element 10) is shown above "Day/Month" (element 3) in the list,
 // while NVS storage indices stay unchanged to avoid reshuffling saved configs.
-static const uint8_t ELEMENT_ROW_ORDER[ELEMENT_ROW_COUNT] = {0, 1, 2, 10, 3, 4, 6, 7, 8, 9};
+static const uint8_t ELEMENT_ROW_ORDER[ELEMENT_ROW_COUNT] = {0, 1, 2, 10, 3, 4, 5, 6, 7, 8, 9};
 
-// Indexed by element index (slot 5 is retired/unused).
-static const uint8_t RESET_FONT_SIZE[UI_HOME_ELEMENT_COUNT_MAIN] = {48, 16, 16, 24, 24, 16, 16, 16, 16, 16, 24};
-static const int16_t RESET_X[UI_HOME_ELEMENT_COUNT_MAIN]        = {169, 272, 276, 222, 110, 152, 38, 395, 0, 0, 98};
-static const int16_t RESET_Y[UI_HOME_ELEMENT_COUNT_MAIN]        = {44, 50, 72, 115, 0, 28, 0, 18, 18, 0, 100};
+// Indexed by element index (slot 5 = Nap Timer).
+static const uint8_t RESET_FONT_SIZE[UI_HOME_ELEMENT_COUNT_MAIN] = {48, 16, 16, 24, 24, 24, 16, 16, 16, 16, 24};
+static const int16_t RESET_X[UI_HOME_ELEMENT_COUNT_MAIN]        = {169, 272, 276, 222, 110, 215, 38, 395, 0, 0, 98};
+static const int16_t RESET_Y[UI_HOME_ELEMENT_COUNT_MAIN]        = {44, 50, 72, 115, 0, 10, 0, 18, 18, 0, 100};
 
 static const uint8_t FONT_SIZES[] = {16, 24, 32, 48, 64, 80};
 static constexpr uint8_t FONT_SIZES_COUNT = sizeof(FONT_SIZES) / sizeof(FONT_SIZES[0]);
@@ -291,6 +291,7 @@ static void enter_edit_mode() {
 
     g_font_idx = find_font_index(ui_main_screen_get_element_font_size(element_index));
     g_color_idx = find_closest_color_index(ui_main_screen_get_element_color(element_index));
+    ui_main_screen_set_nap_preview(element_index == NAP_ELEMENT_INDEX);
     g_state = HpState::POSITION_XY;
     lv_screen_load(ui_main_screen_get_screen());
     start_flash();
@@ -320,6 +321,7 @@ static void exit_background_edit(bool save) {
 static void exit_edit_cancel() {
     apply_element_config(element_index_for_row(g_selected_index), g_backup);
     stop_flash();
+    ui_main_screen_set_nap_preview(false);
     g_state = HpState::LIST_SCROLL;
     lv_screen_load(g_list_screen);
     update_row_text(g_selected_index);
@@ -337,6 +339,7 @@ static void exit_edit_commit() {
     storage_manager_save_home_element(element_index);
 
     stop_flash();
+    ui_main_screen_set_nap_preview(false);
     g_state = HpState::LIST_SCROLL;
     lv_screen_load(g_list_screen);
     update_row_text(g_selected_index);
@@ -411,6 +414,7 @@ lv_obj_t *ui_home_page_menu_get_screen() {
 }
 
 void ui_home_page_menu_on_enter() {
+    ui_main_screen_set_nap_preview(false);
     g_state = HpState::LIST_SCROLL;
     for (uint8_t i = 0; i < ROW_COUNT; ++i) update_row_text(i);
     update_row_focus();

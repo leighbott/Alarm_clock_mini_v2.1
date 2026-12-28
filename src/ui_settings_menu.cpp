@@ -5,6 +5,9 @@
 #include "ui_led_color_menu.h"
 #include "ui_home_page_menu.h"
 #include "ui_time_date.h"
+#include "ui_nap_timer_menu.h"
+#include "ui_main_screen.h"
+#include "manager_storage.h"
 #include "manager_alarm.h"
 #include "manager_led.h"
 
@@ -18,7 +21,8 @@ static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
 static constexpr int ROW_H = 24;
-static constexpr uint8_t ROW_COUNT = 4;
+static constexpr uint8_t ROW_COUNT = 5;
+static constexpr uint8_t NAP_TIMER_ROW_INDEX = 2;
 
 static UiNavState g_state = UiNavState::HOME;
 static lv_obj_t *g_home_screen = nullptr;
@@ -37,6 +41,7 @@ static lv_obj_t *g_alarm_profiles_screen = nullptr;
 static const char *g_row_titles[ROW_COUNT] = {
     "Alarm Profiles",
     "Alarm Settings",
+    "Nap Timer",
     "Time & Date",
     "Display",
 };
@@ -265,14 +270,24 @@ static void route_to_child(uint8_t idx) {
                 lv_screen_load(ui_alarm_get_screen());
             }
             break;
-        case 2: // Time & Date
+        case 2: // Nap Timer
+            if (!ui_nap_timer_get_screen()) {
+                ui_nap_timer_init();
+            }
+            if (ui_nap_timer_get_screen()) {
+                ui_nap_timer_on_enter();
+                g_state = UiNavState::SETTINGS_NAP_TIMER;
+                lv_screen_load(ui_nap_timer_get_screen());
+            }
+            break;
+        case 3: // Time & Date
             if (ui_time_date_get_screen()) {
                 ui_time_date_on_enter();
                 g_state = UiNavState::SETTINGS_TIME_DATE;
                 lv_screen_load(ui_time_date_get_screen());
             }
             break;
-        case 3: // Display
+        case 4: // Display
             if (!ui_display_get_screen()) {
                 ui_display_init();
             }
@@ -293,6 +308,7 @@ void settings_menu_init(lv_obj_t *home_screen) {
 
     build_main_settings_screen();
     ui_time_date_init();
+    ui_nap_timer_init();
     ui_alarm_init();
     ui_alarm_profiles_init();
     g_alarm_profiles_screen = ui_alarm_profiles_get_screen();
@@ -315,6 +331,7 @@ void settings_menu_open_main() {
 }
 
 void settings_menu_return_home() {
+    ui_main_screen_set_nap_preview(false);
     route_to_home();
 }
 
@@ -354,6 +371,39 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
             if (enc2_delta != 0) {
                 route_to_child(g_selected_row);
+            }
+            return;
+        }
+
+        case UiNavState::SETTINGS_NAP_TIMER: {
+            const UiNapTimerAction action = ui_nap_timer_handle_inputs(
+                enc1_delta,
+                enc2_delta,
+                enc1_pressed,
+                enc2_pressed);
+            if (action == UiNapTimerAction::CANCEL) {
+                if (alarm_manager_is_nap_timer_active()) {
+                    alarm_manager_cancel_nap_timer();
+                    ui_main_screen_set_nap_preview(false);
+                    ui_main_screen_refresh_nap();
+                    route_to_home();
+                } else {
+                    route_to_main_settings();
+                    // Keep focus on Nap Timer when returning to the list.
+                    g_selected_row = NAP_TIMER_ROW_INDEX;
+                    update_row_focus();
+                }
+            } else if (action == UiNapTimerAction::ACCEPT) {
+                const uint16_t duration_min = ui_nap_timer_get_duration_min();
+                AppSettings &settings = storage_manager_get();
+                if (settings.nap_duration_min != duration_min) {
+                    settings.nap_duration_min = duration_min;
+                    storage_manager_save_nap();
+                }
+                if (alarm_manager_start_nap_timer(duration_min)) {
+                    route_to_home();
+                    ui_main_screen_refresh_nap();
+                }
             }
             return;
         }

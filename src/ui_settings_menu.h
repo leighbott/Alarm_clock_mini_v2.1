@@ -11,6 +11,7 @@ enum class UiNavState {
     SETTINGS_DISPLAY,
     SETTINGS_LED_COLOR,
     SETTINGS_HOME_PAGE,
+    SETTINGS_NAP_TIMER,
 };
 
 // Build settings screens and bind to the provided Home screen.
