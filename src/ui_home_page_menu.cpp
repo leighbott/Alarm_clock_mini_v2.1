@@ -685,7 +685,7 @@ namespace {
 
 void build_item_screen() {
     g_item_screen = create_screen_base();
-    apply_header_base(g_item_screen, "", "Accept", &g_item_header);
+    apply_header_base(g_item_screen, "", "Save", &g_item_header);
     lv_obj_t *content = create_content_base(g_item_screen, false);
     static const char *titles[CARD_COUNT] = {"Move", "Colour", "Font size", "On/Off"};
     for (uint8_t i = 0; i < CARD_COUNT; ++i) {
@@ -758,7 +758,7 @@ namespace {
 
 void build_color_screen() {
     g_color_screen = create_screen_base();
-    apply_header_base(g_color_screen, "", "Accept", &g_color_header);
+    apply_header_base(g_color_screen, "", "Save", &g_color_header);
     lv_obj_t *content = create_content_base(g_color_screen, false);
     const int hue_col_x = COLOR_COLS_START_X;
     const int sat_col_x = COLOR_COLS_START_X + COLOR_COL_W + COLOR_COL_GAP;

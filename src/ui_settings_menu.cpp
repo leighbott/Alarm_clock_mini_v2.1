@@ -40,11 +40,11 @@ static lv_obj_t *g_led_color_screen = nullptr;
 static lv_obj_t *g_alarm_profiles_screen = nullptr;
 
 static const char *g_row_titles[ROW_COUNT] = {
-    LV_SYMBOL_BELL " Alarm Profiles",
-    LV_SYMBOL_SETTINGS " Alarm Settings",
-    LV_SYMBOL_REFRESH " Nap Timer",
-    LV_SYMBOL_EDIT " Time & Date",
-    LV_SYMBOL_IMAGE " Display",
+    "Alarm Profiles",
+    "Alarm Settings",
+    "Nap Timer",
+    "Time & Date",
+    "Display",
 };
 
 static void route_to_home();

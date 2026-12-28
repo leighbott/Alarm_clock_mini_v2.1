@@ -152,7 +152,7 @@ static void clamp_state() {
 
 static const char *field_title(uint8_t idx) {
     static const char *titles[FIELD_COUNT] = {
-        "Auto\nBrightness", "Min Auto\nBrightness", "Manual\nBrightness", "Display\nBoost", "LDR\nMax Raw", "Boost\nDuration",
+        "Auto\nBrightness", "Min Auto\nBrightness", "Manual\nBrightness", "Display\nBoost", "Auto Br.\nThreshold", "Boost\nDuration",
         "Home\nPage", "Front\nLED", "Rear\nLED", "Auto\nLED Off"
     };
     return titles[idx];
@@ -513,7 +513,7 @@ static void apply_header_base(lv_obj_t *screen, const char *title) {
     lv_obj_set_scrollable(accept_bg, false);
 
     lv_obj_t *lbl_accept = lv_label_create(accept_bg);
-    lv_label_set_text(lbl_accept, "Accept");
+    lv_label_set_text(lbl_accept, "Save");
     lv_obj_set_style_text_font(lbl_accept, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(lbl_accept, lv_color_white(), 0);
     lv_obj_center(lbl_accept);
