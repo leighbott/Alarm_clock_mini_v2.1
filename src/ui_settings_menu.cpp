@@ -25,7 +25,8 @@ static constexpr int DISP_H = 142;
 // (centre grid) and 103..129 (below), with selected text drawn at 54..88 centred at 71.
 // The next rows out end at -32 and start at 148, completely off-screen.
 static constexpr int ROLLER_LINE_SPACE = 18;
-static constexpr uint32_t ROLLER_ANIM_MS = 150;
+static constexpr uint32_t ROLLER_ANIM_MS = 80;      // short glide for single detents
+static constexpr uint32_t ROLLER_RAPID_MS = 80;     // faster cadence snaps 1:1 (no lag)
 static constexpr uint8_t ROW_COUNT = 5;
 static constexpr uint8_t NAP_TIMER_ROW_INDEX = 2;
 
@@ -34,6 +35,7 @@ static lv_obj_t *g_home_screen = nullptr;
 static lv_obj_t *g_main_screen = nullptr;
 static lv_obj_t *g_roller = nullptr;
 static uint8_t g_selected_row = 0;
+static uint32_t g_last_row_move_ms = 0;
 static lv_obj_t *g_led_color_screen = nullptr;
 static lv_obj_t *g_alarm_profiles_screen = nullptr;
 
@@ -251,8 +253,18 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                     if (next >= (int16_t)ROW_COUNT) next = 0;
                     g_selected_row = (uint8_t)next;
                 }
-                // Keep the selected row fixed in the middle and animate the rows past it.
-                if (g_roller) lv_roller_set_selected(g_roller, g_selected_row, LV_ANIM_ON);
+                // Single, spaced-out detents get a brief smooth glide. Multi-step or
+                // rapid consecutive detents snap directly (LV_ANIM_OFF) so the list
+                // tracks the encoder 1:1 instead of restarting an ease-out chase and
+                // tripping LVGL's shortest-wrap direction guess on large jumps.
+                if (g_roller) {
+                    const uint32_t now_ms = millis();
+                    const bool rapid = (enc1_delta > 1 || enc1_delta < -1) ||
+                                       (now_ms - g_last_row_move_ms < ROLLER_RAPID_MS);
+                    g_last_row_move_ms = now_ms;
+                    lv_roller_set_selected(g_roller, g_selected_row,
+                                           rapid ? LV_ANIM_OFF : LV_ANIM_ON);
+                }
             }
 
             if (enc2_delta != 0) {

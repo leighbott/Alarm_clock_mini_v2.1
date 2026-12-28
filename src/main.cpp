@@ -150,8 +150,15 @@ void setup() {
     lv_init();
     lv_tick_set_cb(lv_tick_cb);
 
-    lv_buf1 = (uint8_t *)heap_caps_malloc(LV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    lv_buf2 = (uint8_t *)heap_caps_malloc(LV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // Prefer internal SRAM for draw buffers: software text blending and the
+    // blocking SPI FIFO copy run far faster from internal RAM than octal PSRAM.
+    lv_buf1 = (uint8_t *)heap_caps_malloc(LV_BUF_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    lv_buf2 = (uint8_t *)heap_caps_malloc(LV_BUF_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (!lv_buf1 || !lv_buf2) {
+        heap_caps_free(lv_buf1); heap_caps_free(lv_buf2);
+        lv_buf1 = (uint8_t *)heap_caps_malloc(LV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        lv_buf2 = (uint8_t *)heap_caps_malloc(LV_BUF_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
     if (!lv_buf1 || !lv_buf2) {
         heap_caps_free(lv_buf1); heap_caps_free(lv_buf2);
         lv_buf1 = (uint8_t *)malloc(LV_BUF_BYTES);
@@ -331,5 +338,5 @@ void loop() {
 #else
     lv_task_handler();
 #endif
-    delay(5);
+    delay(2);
 }
