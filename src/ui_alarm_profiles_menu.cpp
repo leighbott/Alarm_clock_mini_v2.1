@@ -17,21 +17,19 @@ static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
 
 static constexpr uint8_t FIELD_COUNT = 5;   // 5 profiles
 static constexpr uint8_t VISIBLE_COLS = 5;
-static constexpr uint8_t LEVEL_COUNT = (FIELD_COUNT + VISIBLE_COLS - 1) / VISIBLE_COLS;
-static constexpr int PAGE_DOT_W = 16;
 static constexpr int CONTENT_PAD_X = 6;
 static constexpr int CONTENT_GAP_X = 4;
-static constexpr int MAIN_COL_START_X = CONTENT_PAD_X + PAGE_DOT_W;
+static constexpr int MAIN_COL_START_X = CONTENT_PAD_X;
 static constexpr int MAIN_COL_AVAILABLE_W = DISP_W - MAIN_COL_START_X - CONTENT_PAD_X;
 static constexpr int COL_W = (MAIN_COL_AVAILABLE_W - ((VISIBLE_COLS - 1) * CONTENT_GAP_X)) / VISIBLE_COLS;
 static constexpr int TITLE_H = 22;
 static constexpr int ROW_W = 75;
 static constexpr int ROW_H = 36;
 static constexpr int ROW_GAP = 2;
-static constexpr int TIME_Y = TITLE_H + ROW_GAP;
-static constexpr int TOGGLE_Y = TIME_Y + ROW_H + ROW_GAP;
+static constexpr int TOGGLE_Y = TITLE_H + ROW_GAP;
+static constexpr int TIME_Y = TOGGLE_Y + ROW_H + ROW_GAP;
 
-static constexpr uint8_t TOTAL_ITEMS = FIELD_COUNT * 2; // 10 cursor positions: P0t..P4t, P4T..P0T
+static constexpr uint8_t TOTAL_ITEMS = FIELD_COUNT * 2; // 10 cursor positions: P0T..P4T (toggles), P0t..P4t (times)
 
 // Profile editor sizing (matching alarm settings menu formatting)
 static constexpr int PF_TITLE_H = 34;
@@ -55,9 +53,8 @@ static lv_obj_t *g_time_labels[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_toggle_widgets[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_toggle_labels[VISIBLE_COLS] = {nullptr};
 static lv_obj_t *g_title_labels[VISIBLE_COLS] = {nullptr};
-static lv_obj_t *g_level_dots[LEVEL_COUNT] = {nullptr};
 
-static uint8_t g_cursor = 0;           // 0-9 row-wise: P0time..P4time, P0toggle..P4toggle
+static uint8_t g_cursor = 0;           // 0-9 row-wise: P0toggle..P4toggle, P0time..P4time
 static bool g_enabled[FIELD_COUNT] = {false};
 
 // ── Profile editor state ───────────────────────────────────────────────────────
@@ -331,19 +328,7 @@ static void create_column(lv_obj_t *parent, int x, uint8_t slot) {
     lv_obj_set_click_focusable(title_label, false);
     g_title_labels[slot] = title_label;
 
-    // Time row
-    lv_obj_t *time_widget = create_row_shell(col, TIME_Y);
-    lv_obj_t *time_label = lv_label_create(time_widget);
-    lv_label_set_text(time_label, "--:--");
-    lv_obj_set_style_text_font(time_label, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(time_label, lv_color_white(), 0);
-    lv_obj_set_width(time_label, ROW_W - 8);
-    lv_obj_set_style_text_align(time_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(time_label);
-    g_time_widgets[slot] = time_widget;
-    g_time_labels[slot] = time_label;
-
-    // Toggle row
+    // Toggle row (top)
     lv_obj_t *toggle_widget = create_row_shell(col, TOGGLE_Y);
     lv_obj_t *toggle_label = lv_label_create(toggle_widget);
     lv_label_set_text(toggle_label, "OFF");
@@ -354,35 +339,30 @@ static void create_column(lv_obj_t *parent, int x, uint8_t slot) {
     lv_obj_center(toggle_label);
     g_toggle_widgets[slot] = toggle_widget;
     g_toggle_labels[slot] = toggle_label;
+
+    // Time row (bottom)
+    lv_obj_t *time_widget = create_row_shell(col, TIME_Y);
+    lv_obj_t *time_label = lv_label_create(time_widget);
+    lv_label_set_text(time_label, "--:--");
+    lv_obj_set_style_text_font(time_label, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(time_label, lv_color_white(), 0);
+    lv_obj_set_width(time_label, ROW_W - 8);
+    lv_obj_set_style_text_align(time_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(time_label);
+    g_time_widgets[slot] = time_widget;
+    g_time_labels[slot] = time_label;
 }
 
-static void create_level_dots(lv_obj_t *parent) {
-    const int dot_h = 8;
-    const int gap = 12;
-    const int total_h = (LEVEL_COUNT * dot_h) + ((LEVEL_COUNT - 1) * gap);
-    const int start_y = (CONTENT_H - total_h) / 2;
-
-    for (uint8_t i = 0; i < LEVEL_COUNT; ++i) {
-        lv_obj_t *dot = lv_obj_create(parent);
-        lv_obj_set_size(dot, 8, 8);
-        lv_obj_set_pos(dot, 6, start_y + i * (dot_h + gap));
-        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
-        lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
-        lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
-        lv_obj_set_scrollable(dot, false);
-        g_level_dots[i] = dot;
-    }
-}
 // ── Grid view: profile display ─────────────────────────────────────────────────
 
 // Map cursor position (0-9) to profile index (0-4)
-// Cursor 0-4 = time rows left to right, 5-9 = toggle rows left to right
+// Cursor 0-4 = toggle rows left to right, 5-9 = time rows left to right
 static uint8_t cursor_profile() {
-    return (g_cursor <= 4) ? g_cursor : (uint8_t)(g_cursor - 5);
+    return (g_cursor < FIELD_COUNT) ? g_cursor : (uint8_t)(g_cursor - FIELD_COUNT);
 }
 
 static bool cursor_is_toggle() {
-    return g_cursor >= 5;
+    return g_cursor < FIELD_COUNT;
 }
 
 static uint8_t window_start() {
@@ -407,14 +387,6 @@ static void update_focus() {
             lv_obj_clear_state(g_time_widgets[i], LV_STATE_FOCUSED);
             lv_obj_clear_state(g_toggle_widgets[i], LV_STATE_FOCUSED);
         }
-    }
-
-    for (uint8_t i = 0; i < LEVEL_COUNT; ++i) {
-        if (!g_level_dots[i]) continue;
-        lv_obj_set_style_bg_color(g_level_dots[i],
-                                  (i == start / VISIBLE_COLS) ? lv_color_white() : lv_color_make(0x42, 0x42, 0x42),
-                                  LV_PART_MAIN);
-        lv_obj_set_style_bg_opa(g_level_dots[i], LV_OPA_COVER, LV_PART_MAIN);
     }
 }
 
@@ -619,7 +591,7 @@ static void close_profile_window(bool apply_changes) {
     }
     g_profile_open = false;
     // Keep cursor on the edited profile's time row
-    g_cursor = g_profile_idx;
+    g_cursor = FIELD_COUNT + g_profile_idx;
     lv_screen_load(g_screen);
     update_widgets();
 }
@@ -756,8 +728,6 @@ static void build_main_screen() {
     lv_obj_set_style_pad_all(content, 0, 0);
     lv_obj_set_scrollable(content, false);
 
-    create_level_dots(content);
-
     for (uint8_t i = 0; i < VISIBLE_COLS; ++i) {
         const int x = MAIN_COL_START_X + i * (COL_W + CONTENT_GAP_X);
         create_column(content, x, i);
@@ -787,7 +757,7 @@ void ui_alarm_profiles_on_enter() {
     for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
         g_enabled[i] = settings.alarm_profiles[i].enabled;
     }
-    g_cursor = FIELD_COUNT; // Start on leftmost profile's on/off toggle
+    g_cursor = 0; // Start on leftmost profile's on/off toggle
     g_profile_open = false;
     g_kb_open = false;
     hide_header_flash();
@@ -877,7 +847,7 @@ UiAlarmProfilesAction ui_alarm_profiles_handle_inputs(int32_t enc1_delta,
     }
 
     if (enc1_delta != 0) {
-        // Clockwise: top row L→R, then bottom row R→L, then loop
+        // Clockwise: top row (toggles) L→R, then bottom row (times) L→R, then loop
         const int8_t direction = (enc1_delta > 0) ? 1 : -1;
         int32_t steps = (enc1_delta > 0) ? enc1_delta : -enc1_delta;
         while (steps-- > 0) {
