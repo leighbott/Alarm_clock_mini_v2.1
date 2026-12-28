@@ -787,7 +787,7 @@ void ui_alarm_profiles_on_enter() {
     for (uint8_t i = 0; i < ALARM_PROFILE_COUNT; ++i) {
         g_enabled[i] = settings.alarm_profiles[i].enabled;
     }
-    g_cursor = 0;
+    g_cursor = FIELD_COUNT; // Start on leftmost profile's on/off toggle
     g_profile_open = false;
     g_kb_open = false;
     hide_header_flash();

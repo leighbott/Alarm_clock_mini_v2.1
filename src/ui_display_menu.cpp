@@ -291,7 +291,7 @@ static void update_widgets() {
                     std::snprintf(value, sizeof(value), "%u", (unsigned)g_state.ldr_max_raw);
                     break;
                 case UiDisplayField::BOOST_DURATION:
-                    std::snprintf(value, sizeof(value), "%us", (unsigned)(g_state.boost_duration_ms / 1000U));
+                    std::snprintf(value, sizeof(value), "%u\nsec", (unsigned)(g_state.boost_duration_ms / 1000U));
                     break;
                 case UiDisplayField::FRONT_LED:
                 case UiDisplayField::REAR_LED:
@@ -309,17 +309,11 @@ static void update_widgets() {
                 case UiDisplayField::AUTO_LED_OFF: {
                     const uint16_t minutes = g_state.auto_led_off_min;
                     if (minutes == 1) {
-                        std::snprintf(value, sizeof(value), "10s");
-                    } else if (minutes < 60) {
-                        std::snprintf(value, sizeof(value), "%um", (unsigned)minutes);
+                        std::snprintf(value, sizeof(value), "10\nsec");
+                    } else if (minutes < 60 || (minutes % 60) != 0) {
+                        std::snprintf(value, sizeof(value), "%u\nmin", (unsigned)minutes);
                     } else {
-                        const uint16_t hours = minutes / 60;
-                        const uint16_t remainder = minutes % 60;
-                        if (remainder == 0) {
-                            std::snprintf(value, sizeof(value), "%uhr", (unsigned)hours);
-                        } else {
-                            std::snprintf(value, sizeof(value), "%uhr\\n%um", (unsigned)hours, (unsigned)remainder);
-                        }
+                        std::snprintf(value, sizeof(value), "%u\nhr", (unsigned)(minutes / 60));
                     }
                     break;
                 }
@@ -327,12 +321,7 @@ static void update_widgets() {
                     value[0] = '\0';
                     break;
             }
-            lv_obj_set_style_text_font(g_value_labels[slot],
-                                       (field == UiDisplayField::LDR_MAX_RAW || field == UiDisplayField::BOOST_DURATION ||
-                                        field == UiDisplayField::HOME_PAGE || field == UiDisplayField::AUTO_LED_OFF)
-                                           ? &lv_font_montserrat_16
-                                           : &lv_font_montserrat_20,
-                                       0);
+            lv_obj_set_style_text_font(g_value_labels[slot], &lv_font_montserrat_20, 0);
             lv_obj_set_style_text_color(g_value_labels[slot], lv_color_white(), 0);
             lv_label_set_text(g_value_labels[slot], value);
         }

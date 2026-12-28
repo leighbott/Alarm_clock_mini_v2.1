@@ -463,27 +463,27 @@ static void field_value_text(uint8_t idx, char *buf, size_t len, lv_color_t &col
             std::snprintf(buf, len, "%u", (unsigned)g_state.end_sun_pct);
             break;
         case AlarmField::VOL_RAMP:
-            std::snprintf(buf, len, "%u min", (unsigned)g_state.vol_ramp_min);
+            std::snprintf(buf, len, "%u\nmin", (unsigned)g_state.vol_ramp_min);
             break;
         case AlarmField::SUN_RAMP:
-            std::snprintf(buf, len, "%u min", (unsigned)g_state.sun_ramp_min);
+            std::snprintf(buf, len, "%u\nmin", (unsigned)g_state.sun_ramp_min);
             break;
         case AlarmField::SNOOZE:
             std::snprintf(buf, len, "%s", g_state.snooze_enabled ? "ON" : "OFF");
             break;
         case AlarmField::SNOOZE_DURATION:
-            std::snprintf(buf, len, "%u min", (unsigned)g_state.snooze_min);
+            std::snprintf(buf, len, "%u\nmin", (unsigned)g_state.snooze_min);
             break;
         case AlarmField::HOLD_TO_DISMISS:
-            std::snprintf(buf, len, "%u sec", (unsigned)g_state.hold_sec);
+            std::snprintf(buf, len, "%u\nsec", (unsigned)g_state.hold_sec);
             break;
         case AlarmField::AUTO_LOUD:
             if (g_state.auto_loud_min == 0) std::snprintf(buf, len, "Off");
-            else std::snprintf(buf, len, "%u min", (unsigned)g_state.auto_loud_min);
+            else std::snprintf(buf, len, "%u\nmin", (unsigned)g_state.auto_loud_min);
             break;
         case AlarmField::AUTO_DISMISS:
             if (g_state.auto_dismiss_min == 0) std::snprintf(buf, len, "Off");
-            else std::snprintf(buf, len, "%u min", (unsigned)g_state.auto_dismiss_min);
+            else std::snprintf(buf, len, "%u\nmin", (unsigned)g_state.auto_dismiss_min);
             break;
         case AlarmField::REPEAT:
             std::snprintf(buf, len, "Select");
