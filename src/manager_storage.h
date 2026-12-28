@@ -11,7 +11,8 @@ struct UiElementConfig {
     int16_t  x;
     int16_t  y;
     uint8_t  visible;      // 0 = hidden, 1 = shown (always concrete, default 1)
-    uint16_t color_rgb565; // packed RGB565; 0xFFFF sentinel = use built-in default color
+    uint16_t color_rgb565; // packed RGB565 custom colour (used when color_customized != 0)
+    uint8_t  color_customized; // 1 = use color_rgb565 literally (including 0xFFFF white), 0 = built-in default
 };
 
 static constexpr uint8_t ALARM_PROFILE_COUNT = 5;

@@ -178,6 +178,10 @@ static void load_home_page() {
         settings.home_elements[i].visible = prefs.getUChar(key, 1);
         snprintf(key, sizeof(key), "hm_e%u_col", (unsigned)i);
         settings.home_elements[i].color_rgb565 = prefs.getUShort(key, 0xFFFF);
+        snprintf(key, sizeof(key), "hm_e%u_cc", (unsigned)i);
+        // Legacy entries without the flag only treated non-white colours as customized.
+        settings.home_elements[i].color_customized = prefs.getUChar(
+            key, settings.home_elements[i].color_rgb565 != 0xFFFF ? 1 : 0);
     }
     settings.home_background_color_rgb565 = prefs.getUShort("hm_bg_col", 0x0000);
 }
@@ -196,6 +200,8 @@ void storage_manager_save_home_element(uint8_t index) {
     prefs.putUChar(key, e.visible);
     snprintf(key, sizeof(key), "hm_e%u_col", (unsigned)index);
     prefs.putUShort(key, e.color_rgb565);
+    snprintf(key, sizeof(key), "hm_e%u_cc", (unsigned)index);
+    prefs.putUChar(key, e.color_customized ? 1 : 0);
 }
 
 void storage_manager_save_home_background() {
@@ -246,6 +252,7 @@ void storage_manager_init() {
         settings.home_elements[i].y = -1;
         settings.home_elements[i].visible = 1;
         settings.home_elements[i].color_rgb565 = 0xFFFF;
+        settings.home_elements[i].color_customized = 0;
     }
     settings.home_background_color_rgb565 = 0x0000;
 

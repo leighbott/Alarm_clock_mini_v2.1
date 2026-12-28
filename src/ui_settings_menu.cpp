@@ -331,6 +331,8 @@ void settings_menu_open_main() {
 }
 
 void settings_menu_return_home() {
+    // Abort any uncommitted Home Page draft/flash preview before showing Home.
+    ui_home_page_menu_abort_session();
     ui_main_screen_set_nap_preview(false);
     route_to_home();
 }

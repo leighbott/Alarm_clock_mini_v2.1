@@ -495,18 +495,17 @@ uint16_t ui_main_screen_get_element_color(uint8_t index) {
     return g_element_color[index];
 }
 
-void ui_main_screen_set_element_color(uint8_t index, uint16_t color_rgb565) {
+void ui_main_screen_set_element_color(uint8_t index, uint16_t color_rgb565, bool customized) {
     if (index >= UI_HOME_ELEMENT_COUNT_MAIN || !g_elements[index]) return;
-    if (color_rgb565 == 0xFFFF) {
-        g_element_color_customized[index] = false;
-        g_element_color[index] = g_element_default_color[index];
-        lv_obj_set_style_text_color(g_elements[index], unpack_rgb565(g_element_default_color[index]), 0);
-    } else {
-        g_element_color_customized[index] = true;
+    g_element_color_customized[index] = customized;
+    if (customized) {
         g_element_color[index] = color_rgb565;
         lv_obj_set_style_text_color(g_elements[index], unpack_rgb565(color_rgb565), 0);
+    } else {
+        g_element_color[index] = g_element_default_color[index];
+        lv_obj_set_style_text_color(g_elements[index], unpack_rgb565(g_element_default_color[index]), 0);
     }
-    if (index == 4) g_alarm_color_customized = true;
+    if (index == 4) g_alarm_color_customized = customized;
 }
 
 uint8_t ui_main_screen_get_element_default_font_size(uint8_t index) {
@@ -556,6 +555,6 @@ void ui_main_screen_apply_customization() {
             ui_main_screen_set_element_pos(i, e.x, e.y);
         }
         ui_main_screen_set_element_visible(i, e.visible != 0);
-        ui_main_screen_set_element_color(i, e.color_rgb565);
+        ui_main_screen_set_element_color(i, e.color_rgb565, e.color_customized != 0);
     }
 }
