@@ -258,6 +258,12 @@ void loop() {
         led_manager_note_user_input();
     }
 
+    // Any encoder rotation during the post-dismiss fade hands control straight
+    // back to the user at the LED's current faded brightness.
+    if (enc1_delta != 0 || enc2_delta != 0) {
+        alarm_manager_cancel_dismiss_fade();
+    }
+
     static uint32_t last_alarm_check_ms = 0;
     if (millis() - last_alarm_check_ms >= 1000) {
         last_alarm_check_ms = millis();

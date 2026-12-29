@@ -108,33 +108,6 @@ static void join_path(const char *dir_path, const char *entry_name, char *out, s
     }
 }
 
-static void parent_path(const char *path, char *out, size_t out_len) {
-    if (!out || out_len == 0) return;
-    out[0] = '\0';
-
-    if (!path || path[0] == '\0' || strcmp(path, "/") == 0) {
-        copy_name(out, out_len, "/");
-        return;
-    }
-
-    char tmp[64];
-    copy_name(tmp, sizeof(tmp), path);
-    size_t len = strlen(tmp);
-    while (len > 1 && tmp[len - 1] == '/') {
-        tmp[len - 1] = '\0';
-        --len;
-    }
-
-    char *last = strrchr(tmp, '/');
-    if (!last || last == tmp) {
-        copy_name(out, out_len, "/");
-        return;
-    }
-
-    *last = '\0';
-    copy_name(out, out_len, tmp);
-}
-
 // ── Public API ────────────────────────────────────────────────────────────────
 bool audio_manager_init() {
     // ── Hardware diagnostic: check MISO line before touching SPI ─────────────
@@ -319,14 +292,6 @@ bool audio_manager_browse_dir(const char *dir_path,
     }
 
     size_t count = 0;
-    if (strcmp(path, "/") != 0 && count < max_entries) {
-        AudioBrowserEntry &entry = entries[count++];
-        copy_name(entry.name, sizeof(entry.name), "..");
-        parent_path(path, entry.path, sizeof(entry.path));
-        entry.is_directory = true;
-        entry.is_playable = false;
-    }
-
     File child = dir.openNextFile();
     while (child && count < max_entries) {
         AudioBrowserEntry &entry = entries[count];

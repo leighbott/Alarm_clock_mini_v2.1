@@ -34,7 +34,9 @@ static constexpr int VALUE_H = 68;
 static constexpr int VALUE_Y = 36;
 
 static constexpr uint8_t BROWSER_MAX_ENTRIES = 24;
-static constexpr uint8_t BROWSER_VISIBLE_ROWS = 5;
+static constexpr uint8_t BROWSER_VISIBLE_ROWS = 4;
+static constexpr uint8_t BROWSER_MAX_LEVEL_DOTS =
+    (BROWSER_MAX_ENTRIES + BROWSER_VISIBLE_ROWS - 1) / BROWSER_VISIBLE_ROWS;
 static constexpr uint32_t PREVIEW_TIMEOUT_MS = 2000;
 
 enum class AlarmField : uint8_t {
@@ -102,9 +104,10 @@ static uint8_t g_repeat_edit_mask = REPEAT_ONCE;
 
 
 static lv_obj_t *g_sound_screen = nullptr;
-static lv_obj_t *g_sound_dir_label = nullptr;
+static lv_obj_t *g_sound_header_title_label = nullptr;
 static lv_obj_t *g_sound_rows[BROWSER_VISIBLE_ROWS] = {nullptr};
 static lv_obj_t *g_sound_row_labels[BROWSER_VISIBLE_ROWS] = {nullptr};
+static lv_obj_t *g_sound_level_dots[BROWSER_MAX_LEVEL_DOTS] = {nullptr};
 static SoundBrowserState g_sound_state = {};
 static lv_timer_t *g_sound_accept_timer = nullptr;
 static bool g_sound_accept_pending = false;
@@ -735,7 +738,9 @@ static void render_fields() {
             lv_obj_set_style_text_color(g_value_labels[slot], lv_color_white(), 0);
             lv_label_set_text(g_value_labels[slot], value);
         } else {
-            lv_obj_set_style_text_font(g_value_labels[slot], &lv_font_montserrat_20, 0);
+            lv_obj_set_style_text_font(g_value_labels[slot],
+                                       field == AlarmField::SOUND ? &lv_font_montserrat_16 : &lv_font_montserrat_20,
+                                       0);
             lv_label_set_text(g_value_labels[slot], value);
             lv_obj_set_style_text_color(g_value_labels[slot], value_color, 0);
         }
@@ -744,7 +749,7 @@ static void render_fields() {
     update_focus();
 }
 
-static void apply_header_base(lv_obj_t *screen, const char *title) {
+static void apply_header_base(lv_obj_t *screen, const char *title, const char *left_label = "Cancel") {
     lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
@@ -770,7 +775,7 @@ static void apply_header_base(lv_obj_t *screen, const char *title) {
     lv_obj_set_scrollable(cancel_bg, false);
 
     lv_obj_t *lbl_cancel = lv_label_create(cancel_bg);
-    lv_label_set_text(lbl_cancel, "Cancel");
+    lv_label_set_text(lbl_cancel, left_label);
     lv_obj_set_style_text_font(lbl_cancel, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(lbl_cancel, lv_color_white(), 0);
     lv_obj_center(lbl_cancel);
@@ -779,6 +784,11 @@ static void apply_header_base(lv_obj_t *screen, const char *title) {
     lv_label_set_text(lbl_title, title);
     lv_obj_set_style_text_font(lbl_title, &lv_font_montserrat_16, 0);
     lv_obj_set_style_text_color(lbl_title, lv_color_white(), 0);
+    lv_obj_set_style_text_align(lbl_title, LV_TEXT_ALIGN_CENTER, 0);
+    if (screen == g_sound_screen) {
+        lv_obj_set_width(lbl_title, DISP_W - 220);
+        lv_label_set_long_mode(lbl_title, LV_LABEL_LONG_DOT);
+    }
     lv_obj_align(lbl_title, LV_ALIGN_CENTER, 0, 0);
 
     lv_obj_t *accept_bg = lv_obj_create(header);
@@ -806,6 +816,7 @@ static void apply_header_base(lv_obj_t *screen, const char *title) {
     } else if (screen == g_sound_screen) {
         g_sound_header_cancel_bg = cancel_bg;
         g_sound_header_accept_bg = accept_bg;
+        g_sound_header_title_label = lbl_title;
     }
 }
 
@@ -983,21 +994,49 @@ static void ensure_sound_browser_scroll() {
         return;
     }
 
-    if (g_sound_state.selected < g_sound_state.scroll_start) {
-        g_sound_state.scroll_start = g_sound_state.selected;
-    } else if (g_sound_state.selected >= (uint8_t)(g_sound_state.scroll_start + BROWSER_VISIBLE_ROWS)) {
-        g_sound_state.scroll_start = (uint8_t)(g_sound_state.selected - (BROWSER_VISIBLE_ROWS - 1));
+    g_sound_state.scroll_start =
+        (g_sound_state.selected / BROWSER_VISIBLE_ROWS) * BROWSER_VISIBLE_ROWS;
+}
+
+static void update_sound_level_dots() {
+    const uint8_t level_count = (g_sound_state.entry_count + BROWSER_VISIBLE_ROWS - 1) /
+                                BROWSER_VISIBLE_ROWS;
+    const uint8_t active_level = (g_sound_state.entry_count > 0)
+                                     ? (g_sound_state.selected / BROWSER_VISIBLE_ROWS)
+                                     : 0;
+
+    const int dot_size = 8;
+    const int dot_gap = 8;
+    const int total_h = (level_count > 0)
+                            ? (level_count * dot_size + (level_count - 1) * dot_gap)
+                            : 0;
+    const int start_y = (CONTENT_H - total_h) / 2;
+
+    for (uint8_t i = 0; i < BROWSER_MAX_LEVEL_DOTS; ++i) {
+        lv_obj_t *dot = g_sound_level_dots[i];
+        if (!dot) continue;
+        if (i >= level_count) {
+            lv_obj_set_hidden(dot, true);
+            continue;
+        }
+
+        lv_obj_set_hidden(dot, false);
+        lv_obj_set_pos(dot, 6, start_y + i * (dot_size + dot_gap));
+        lv_obj_set_style_bg_color(dot,
+                                  (i == active_level) ? lv_color_white()
+                                                      : lv_color_make(0x42, 0x42, 0x42),
+                                  LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
     }
 }
 
 static void render_sound_browser() {
-    if (!g_sound_screen || !g_sound_dir_label) return;
+    if (!g_sound_screen || !g_sound_header_title_label) return;
 
-    char dir_buf[72];
-    std::snprintf(dir_buf, sizeof(dir_buf), "Dir: %s", g_sound_state.dir_path);
-    lv_label_set_text(g_sound_dir_label, dir_buf);
+    lv_label_set_text(g_sound_header_title_label, g_sound_state.dir_path);
 
     ensure_sound_browser_scroll();
+    update_sound_level_dots();
 
     for (uint8_t row = 0; row < BROWSER_VISIBLE_ROWS; ++row) {
         if (!g_sound_rows[row] || !g_sound_row_labels[row]) continue;
@@ -1050,7 +1089,7 @@ static void build_sound_screen() {
     lv_obj_set_style_border_width(g_sound_screen, 0, 0);
     lv_obj_set_scrollable(g_sound_screen, false);
 
-    apply_header_base(g_sound_screen, "Select Sound");
+    apply_header_base(g_sound_screen, "/", "Back");
 
     lv_obj_t *content = lv_obj_create(g_sound_screen);
     lv_obj_set_size(content, DISP_W, CONTENT_H);
@@ -1061,21 +1100,26 @@ static void build_sound_screen() {
     lv_obj_set_style_pad_all(content, 0, 0);
     lv_obj_set_scrollable(content, false);
 
-    g_sound_dir_label = lv_label_create(content);
-    lv_label_set_text(g_sound_dir_label, "Dir: /");
-    lv_obj_set_style_text_font(g_sound_dir_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(g_sound_dir_label, lv_color_make(0xD0, 0xD0, 0xD0), 0);
-    lv_obj_set_width(g_sound_dir_label, DISP_W - 12);
-    lv_obj_set_style_text_align(g_sound_dir_label, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_align(g_sound_dir_label, LV_ALIGN_TOP_LEFT, 6, 2);
+    for (uint8_t i = 0; i < BROWSER_MAX_LEVEL_DOTS; ++i) {
+        lv_obj_t *dot = lv_obj_create(content);
+        lv_obj_set_size(dot, 8, 8);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_border_width(dot, 0, LV_PART_MAIN);
+        lv_obj_set_style_pad_all(dot, 0, LV_PART_MAIN);
+        lv_obj_set_scrollable(dot, false);
+        lv_obj_set_hidden(dot, true);
+        g_sound_level_dots[i] = dot;
+    }
 
-    const int row_h = 16;
+    const int row_x = MAIN_COL_START_X;
+    const int row_w = DISP_W - row_x - CONTENT_PAD_X;
+    const int row_h = 24;
     const int row_gap = 2;
-    const int row_y_start = 22;
+    const int row_y_start = 2;
     for (uint8_t i = 0; i < BROWSER_VISIBLE_ROWS; ++i) {
         lv_obj_t *row = lv_obj_create(content);
-        lv_obj_set_size(row, DISP_W - 12, row_h);
-        lv_obj_set_pos(row, 6, row_y_start + (int)i * (row_h + row_gap));
+        lv_obj_set_size(row, row_w, row_h);
+        lv_obj_set_pos(row, row_x, row_y_start + (int)i * (row_h + row_gap));
         lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, LV_PART_MAIN);
         lv_obj_set_style_border_width(row, 0, LV_PART_MAIN);
         lv_obj_set_style_pad_left(row, 3, LV_PART_MAIN);
@@ -1089,9 +1133,10 @@ static void build_sound_screen() {
 
         lv_obj_t *label = lv_label_create(row);
         lv_label_set_text(label, "");
-        lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
+        lv_obj_set_style_text_font(label, &lv_font_montserrat_20, 0);
         lv_obj_set_style_text_color(label, lv_color_white(), 0);
-        lv_obj_set_width(label, DISP_W - 20);
+        lv_obj_set_width(label, row_w - 12);
+        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
         lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_align(label, LV_ALIGN_LEFT_MID, 0, 0);
 
@@ -1294,7 +1339,23 @@ UiAlarmAction ui_alarm_handle_inputs(int32_t enc1_delta,
 
         if (enc1_pressed) {
             trigger_header_flash(false);
-            queue_modal_close_after_flash(ModalCloseAction::SOUND_CANCEL);
+            if (strcmp(g_sound_state.dir_path, "/") != 0) {
+                char parent_path[64];
+                parent_dir_from_file(g_sound_state.dir_path, parent_path, sizeof(parent_path));
+                copy_str(g_sound_state.dir_path, sizeof(g_sound_state.dir_path), parent_path);
+                g_sound_state.selected = 0;
+                g_sound_state.scroll_start = 0;
+                g_sound_accept_pending = false;
+                if (g_sound_accept_timer) {
+                    lv_timer_del(g_sound_accept_timer);
+                    g_sound_accept_timer = nullptr;
+                }
+                audio_manager_stop_preview();
+                refresh_sound_browser_entries();
+                render_sound_browser();
+            } else {
+                queue_modal_close_after_flash(ModalCloseAction::SOUND_CANCEL);
+            }
             return UiAlarmAction::NONE;
         }
 
@@ -1345,6 +1406,7 @@ UiAlarmAction ui_alarm_handle_inputs(int32_t enc1_delta,
                 copy_str(g_sound_state.dir_path, sizeof(g_sound_state.dir_path), entry.path);
                 g_sound_state.selected = 0;
                 g_sound_state.scroll_start = 0;
+                audio_manager_stop_preview();
                 refresh_sound_browser_entries();
             } else if (entry.is_playable) {
                 copy_str(g_sound_state.pending_sound_path,

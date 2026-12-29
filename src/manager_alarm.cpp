@@ -55,6 +55,12 @@ static bool g_any_btn_prev_held = false;
 static uint32_t g_press_start_ms = 0;
 static bool g_hold_dismiss_latched = false;
 
+static constexpr uint32_t DISMISS_LED_FADE_MS = 3000U;
+static bool g_dismiss_fade_active = false;
+static uint32_t g_dismiss_fade_start_ms = 0;
+static uint8_t g_dismiss_fade_from = 0;
+static uint8_t g_dismiss_fade_to = 0;
+
 static uint8_t clamp_u8(uint8_t v, uint8_t lo, uint8_t hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
@@ -248,11 +254,58 @@ static void apply_alarm_outputs(bool audio_active,
     }
 }
 
+static bool is_sun_ramp_complete(uint32_t now_ms) {
+    const uint32_t flow_elapsed_ms = now_ms - g_ramp_start_ms;
+    const uint32_t sun_ramp_ms = (uint32_t)g_flow_sun_ramp_min * 60U * 1000U;
+
+    uint32_t sun_start_offset_ms = 0;
+    if (!g_flow_immediate_ramp_start) {
+        const uint16_t lead_min = (g_flow_vol_ramp_min > g_flow_sun_ramp_min) ? g_flow_vol_ramp_min : g_flow_sun_ramp_min;
+        const uint32_t lead_ms = (uint32_t)lead_min * 60U * 1000U;
+        sun_start_offset_ms = lead_ms - sun_ramp_ms;
+    }
+
+    return (flow_elapsed_ms >= sun_start_offset_ms) &&
+           ((sun_ramp_ms == 0U) || ((flow_elapsed_ms - sun_start_offset_ms) >= sun_ramp_ms));
+}
+
+static void update_dismiss_led_fade(uint32_t now_ms) {
+    if (!g_dismiss_fade_active) return;
+
+    const uint32_t elapsed_ms = now_ms - g_dismiss_fade_start_ms;
+    if (elapsed_ms >= DISMISS_LED_FADE_MS) {
+        set_back_output(true, g_dismiss_fade_to);
+        g_dismiss_fade_active = false;
+        return;
+    }
+
+    // Sweep the brightness setting linearly; led_manager's gamma curve gives the
+    // exact exponential brightness response of the home-screen encoder steps.
+    const float t = (float)elapsed_ms / (float)DISMISS_LED_FADE_MS;
+    const float value = (float)g_dismiss_fade_from +
+                        ((float)g_dismiss_fade_to - (float)g_dismiss_fade_from) * t;
+    set_back_output(true, (uint8_t)lroundf(value));
+}
+
 static void stop_alarm(bool return_home, bool leave_back_at_end) {
     audio_manager_stop();
+    const uint32_t now_ms = millis();
+    g_dismiss_fade_active = false;
+
     if (leave_back_at_end) {
+        const uint8_t current_led = led_manager_get_back();
+        const bool sun_complete = is_sun_ramp_complete(now_ms);
+
         set_front_output(false, 0);
-        set_back_output(true, g_flow_end_led);
+        if (!sun_complete && g_flow_end_led > current_led) {
+            g_dismiss_fade_from = current_led;
+            g_dismiss_fade_to = g_flow_end_led;
+            g_dismiss_fade_start_ms = now_ms;
+            g_dismiss_fade_active = true;
+            set_back_output(true, current_led);
+        } else {
+            set_back_output(true, g_flow_end_led);
+        }
     } else {
         restore_pre_alarm_outputs();
     }
@@ -321,6 +374,7 @@ static void start_alarm_flow(uint32_t target_epoch,
     g_hold_dismiss_latched = false;
     g_any_btn_prev_held = false;
     g_press_start_ms = 0;
+    g_dismiss_fade_active = false;
 
     copy_str(g_alarm_path, sizeof(g_alarm_path), (s.alarm_mp3[0] != '\0') ? s.alarm_mp3 : "/test.mp3");
 
@@ -404,7 +458,7 @@ static bool compute_current_flow_levels(uint32_t now_ms,
     }
 
     const bool audio_complete = *out_audio_active && ((vol_ramp_ms == 0U) || ((flow_elapsed_ms - vol_start_offset_ms) >= vol_ramp_ms));
-    const bool led_complete = *out_led_active && ((sun_ramp_ms == 0U) || ((flow_elapsed_ms - sun_start_offset_ms) >= sun_ramp_ms));
+    const bool led_complete = *out_led_active && is_sun_ramp_complete(now_ms);
     *out_is_fully_active = audio_complete && led_complete;
     return true;
 }
@@ -475,6 +529,7 @@ void alarm_manager_update(bool enc1_held, bool enc2_held) {
     const uint32_t now_ms = millis();
 
     update_nap_timer(now_ms);
+    update_dismiss_led_fade(now_ms);
 
     if (g_beep_stop_ms != 0 && (int32_t)(millis() - g_beep_stop_ms) >= 0) {
         g_beep_stop_ms = 0;
@@ -568,7 +623,7 @@ void alarm_manager_update(bool enc1_held, bool enc2_held) {
 
         if (!g_hold_dismiss_latched && held_ms >= hold_target_ms) {
             g_hold_dismiss_latched = true;
-            stop_alarm(true, !g_is_test);
+            stop_alarm(true, true);
             return;
         }
     }
@@ -591,6 +646,10 @@ void alarm_manager_update(bool enc1_held, bool enc2_held) {
     }
 
     g_any_btn_prev_held = any_held;
+}
+
+void alarm_manager_cancel_dismiss_fade() {
+    g_dismiss_fade_active = false;
 }
 
 AlarmState alarm_manager_get_state() {

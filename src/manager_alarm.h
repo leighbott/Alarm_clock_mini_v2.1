@@ -19,6 +19,9 @@ void alarm_manager_check_trigger();
 // Call every loop; handles ramping, active-window updates, and input actions.
 void alarm_manager_update(bool enc1_held, bool enc2_held);
 
+// Cancels the post-dismiss 3-second LED fade (e.g. on encoder rotation).
+void alarm_manager_cancel_dismiss_fade();
+
 // Call after the user changes alarm settings. If the next alarm would start its
 // ramp immediately, plays a short rejection beep and skips that occurrence.
 void alarm_manager_validate_and_arm();
