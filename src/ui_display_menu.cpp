@@ -304,7 +304,7 @@ static void update_widgets() {
                     }
                     break;
                 case UiDisplayField::HOME_PAGE:
-                    std::snprintf(value, sizeof(value), "Select");
+                    std::snprintf(value, sizeof(value), "Edit");
                     break;
                 case UiDisplayField::AUTO_LED_OFF: {
                     const uint16_t minutes = g_state.auto_led_off_min;

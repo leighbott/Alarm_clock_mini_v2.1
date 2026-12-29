@@ -144,7 +144,8 @@ static uint16_t flow_lead_min(const AppSettings &s) {
 static bool compute_next_scheduled_alarm_epoch(const AppSettings &s,
                                                const DateTime &now,
                                                uint32_t *out_epoch,
-                                               uint8_t *out_profile = nullptr) {
+                                               uint8_t *out_profile = nullptr,
+                                               uint32_t exclude_minute_stamp = 0) {
     if (!out_epoch) {
         return false;
     }
@@ -176,6 +177,22 @@ static bool compute_next_scheduled_alarm_epoch(const AppSettings &s,
                 if ((day_candidate / 60U) < now_minute) continue;
                 candidate = day_candidate;
                 break;
+            }
+        }
+
+        if (exclude_minute_stamp != 0 && (candidate / 60U) == exclude_minute_stamp) {
+            // Re-evaluate the following occurrence for this profile/day pattern.
+            const uint32_t next_day_base = today_alarm.unixtime() + 24U * 60U * 60U;
+            if (s.repeat_mode & 0x80U) {
+                candidate = (next_day_base / 60U >= now_minute) ? next_day_base : 0;
+            } else {
+                candidate = 0;
+                for (uint8_t day_offset = 1; day_offset <= 7; ++day_offset) {
+                    const uint8_t candidate_dow = (uint8_t)((now.dayOfTheWeek() + day_offset) % 7U);
+                    if ((s.repeat_mode & (1U << candidate_dow)) == 0) continue;
+                    candidate = today_alarm.unixtime() + ((uint32_t)day_offset * 24U * 60U * 60U);
+                    break;
+                }
             }
         }
 
@@ -608,9 +625,19 @@ bool alarm_manager_get_next_alarm_time(const DateTime &now, DateTime *out_time, 
         return true;
     }
 
+    // Skip occurrences that already triggered or were explicitly skipped; otherwise a
+    // dismissed ramp-up alarm keeps showing as "next" until its minute has passed.
     uint32_t next_epoch = 0;
-    if (!compute_next_scheduled_alarm_epoch(storage_manager_get(), now, &next_epoch)) {
-        return false;
+    uint32_t exclude_stamp = 0;
+    while (true) {
+        if (!compute_next_scheduled_alarm_epoch(storage_manager_get(), now, &next_epoch, nullptr, exclude_stamp)) {
+            return false;
+        }
+        const uint32_t candidate_stamp = next_epoch / 60U;
+        if (candidate_stamp != g_last_match_stamp && candidate_stamp != g_skip_stamp) {
+            break;
+        }
+        exclude_stamp = candidate_stamp;
     }
 
     if (out_time) {
