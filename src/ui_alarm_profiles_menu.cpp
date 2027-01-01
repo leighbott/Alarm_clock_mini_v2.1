@@ -69,6 +69,7 @@ static lv_obj_t *g_pf_labels[3] = {nullptr};
 static bool g_profile_open = false;
 static uint8_t g_profile_idx = 0;
 static uint8_t g_profile_sel = 0;
+static bool g_profile_editing = false;
 static AlarmProfile g_profile_edit = {};
 // ── Keyboard state ─────────────────────────────────────────────────────────────
 
@@ -462,8 +463,16 @@ static void render_profile() {
             std::snprintf(value, sizeof(value), "%02u",
                           (unsigned)(is_hour ? g_profile_edit.hour : g_profile_edit.minute));
             lv_obj_set_style_text_font(g_pf_labels[i], &lv_font_montserrat_20, 0);
-            lv_obj_set_style_text_color(g_pf_labels[i], lv_color_white(), 0);
+            lv_obj_set_style_text_color(g_pf_labels[i],
+                                        (g_profile_editing && i == g_profile_sel)
+                                            ? lv_color_make(0xFF, 0xD0, 0x40)
+                                            : lv_color_white(), 0);
             lv_label_set_text(g_pf_labels[i], value);
+            lv_obj_set_style_arc_color(g_pf_arcs[i],
+                                       (g_profile_editing && i == g_profile_sel)
+                                           ? lv_color_make(0xFF, 0xD0, 0x40)
+                                           : lv_color_make(0x4D, 0xB1, 0xFF),
+                                       LV_PART_INDICATOR);
         }
 
         // Ensure label is drawn on top of the arc
@@ -572,6 +581,7 @@ static void build_profile_screen() {
 static void open_profile_window(uint8_t idx) {
     g_profile_idx = idx;
     g_profile_sel = 0;
+    g_profile_editing = false;
     g_profile_edit = storage_manager_get().alarm_profiles[idx];
     g_profile_open = true;
     render_profile();
@@ -590,6 +600,7 @@ static void close_profile_window(bool apply_changes) {
         alarm_manager_validate_and_arm();
     }
     g_profile_open = false;
+    g_profile_editing = false;
     // Keep cursor on the edited profile's time row
     g_cursor = FIELD_COUNT + g_profile_idx;
     lv_screen_load(g_screen);
@@ -759,71 +770,70 @@ void ui_alarm_profiles_on_enter() {
     }
     g_cursor = 0; // Start on leftmost profile's on/off toggle
     g_profile_open = false;
+    g_profile_editing = false;
     g_kb_open = false;
     hide_header_flash();
     update_widgets();
 }
 
-UiAlarmProfilesAction ui_alarm_profiles_handle_inputs(int32_t enc1_delta,
-                                                       int32_t enc2_delta,
-                                                       bool enc1_pressed,
-                                                       bool enc2_pressed) {
+UiAlarmProfilesAction ui_alarm_profiles_handle_inputs(int32_t encoder_delta,
+                                                       bool encoder_pressed,
+                                                       bool cancel_pressed,
+                                                       bool accept_pressed) {
     // ── Keyboard sub-screen ────────────────────────────────────────────────────
     if (g_kb_open) {
-        if (g_modal_close_timer) {
-            return UiAlarmProfilesAction::NONE;
-        }
-        if (enc1_pressed) {
+        if (g_modal_close_timer) return UiAlarmProfilesAction::NONE;
+        if (cancel_pressed) {
             trigger_header_flash(false);
             queue_modal_close_after_flash(ModalCloseAction::KB_CANCEL);
             return UiAlarmProfilesAction::NONE;
         }
-        if (enc2_pressed) {
+        if (accept_pressed) {
             trigger_header_flash(true);
             queue_modal_close_after_flash(ModalCloseAction::KB_ACCEPT);
             return UiAlarmProfilesAction::NONE;
         }
-        if (enc1_delta != 0) {
-            int32_t next = ((int32_t)g_kb_focus + enc1_delta) % (int32_t)KB_KEY_COUNT;
+        if (encoder_delta != 0) {
+            int32_t next = ((int32_t)g_kb_focus + encoder_delta) % (int32_t)KB_KEY_COUNT;
             if (next < 0) next += KB_KEY_COUNT;
             g_kb_focus = (uint8_t)next;
             render_kb();
         }
-        if (enc2_delta != 0) {
-            kb_press_focused_key();
-        }
+        if (encoder_pressed) kb_press_focused_key();
         return UiAlarmProfilesAction::NONE;
     }
 
     // ── Profile editor sub-screen ──────────────────────────────────────────────
     if (g_profile_open) {
-        if (g_modal_close_timer) {
-            return UiAlarmProfilesAction::NONE;
-        }
-        if (enc1_pressed) {
+        if (g_modal_close_timer) return UiAlarmProfilesAction::NONE;
+        if (cancel_pressed) {
             trigger_header_flash(false);
             queue_modal_close_after_flash(ModalCloseAction::PROFILE_CANCEL);
             return UiAlarmProfilesAction::NONE;
         }
-        if (enc2_pressed) {
+        if (accept_pressed) {
+            g_profile_editing = false;
             trigger_header_flash(true);
             queue_modal_close_after_flash(ModalCloseAction::PROFILE_ACCEPT);
             return UiAlarmProfilesAction::NONE;
         }
-        if (enc1_delta != 0) {
-            int32_t next = ((int32_t)g_profile_sel + enc1_delta) % 3;
-            if (next < 0) next += 3;
-            g_profile_sel = (uint8_t)next;
+        if (encoder_delta != 0) {
+            if (g_profile_editing) {
+                if (g_profile_sel == 1) g_profile_edit.hour = wrap_u8(g_profile_edit.hour, encoder_delta, 0, 23);
+                else if (g_profile_sel == 2) g_profile_edit.minute = wrap_u8(g_profile_edit.minute, encoder_delta, 0, 59);
+            } else {
+                int32_t next = ((int32_t)g_profile_sel + encoder_delta) % 3;
+                if (next < 0) next += 3;
+                g_profile_sel = (uint8_t)next;
+            }
+            render_profile();
         }
-        if (enc2_delta != 0) {
-            if (g_profile_sel == 0) {
+        if (encoder_pressed) {
+            if (g_profile_sel == 0 && !g_profile_editing) {
                 open_kb_window();
                 return UiAlarmProfilesAction::NONE;
             }
-            if (g_profile_sel == 1) g_profile_edit.hour = wrap_u8(g_profile_edit.hour, enc2_delta, 0, 23);
-            else g_profile_edit.minute = wrap_u8(g_profile_edit.minute, enc2_delta, 0, 59);
-        }
-        if (enc1_delta != 0 || enc2_delta != 0) {
+            g_profile_editing = !g_profile_editing;
             render_profile();
         }
         return UiAlarmProfilesAction::NONE;
@@ -835,21 +845,23 @@ UiAlarmProfilesAction ui_alarm_profiles_handle_inputs(int32_t enc1_delta,
         g_pending_action = UiAlarmProfilesAction::NONE;
         return out;
     }
+    if (g_pending_action_timer) return UiAlarmProfilesAction::NONE;
 
-    if (g_pending_action_timer) {
-        return UiAlarmProfilesAction::NONE;
-    }
-
-    if (enc1_pressed) {
+    if (cancel_pressed) {
         trigger_header_flash(false);
         queue_action_after_flash(UiAlarmProfilesAction::CANCEL);
         return UiAlarmProfilesAction::NONE;
     }
+    if (accept_pressed) {
+        save_enabled_to_storage();
+        trigger_header_flash(true);
+        queue_action_after_flash(UiAlarmProfilesAction::ACCEPT);
+        return UiAlarmProfilesAction::NONE;
+    }
 
-    if (enc1_delta != 0) {
-        // Clockwise: top row (toggles) L→R, then bottom row (times) L→R, then loop
-        const int8_t direction = (enc1_delta > 0) ? 1 : -1;
-        int32_t steps = (enc1_delta > 0) ? enc1_delta : -enc1_delta;
+    if (encoder_delta != 0) {
+        const int8_t direction = (encoder_delta > 0) ? 1 : -1;
+        int32_t steps = (encoder_delta > 0) ? encoder_delta : -encoder_delta;
         while (steps-- > 0) {
             int16_t next = (int16_t)g_cursor + direction;
             if (next < 0) next = TOTAL_ITEMS - 1;
@@ -860,25 +872,11 @@ UiAlarmProfilesAction ui_alarm_profiles_handle_inputs(int32_t enc1_delta,
         return UiAlarmProfilesAction::NONE;
     }
 
-    if (enc2_delta != 0) {
-        // Right encoder rotate: activate focused item
-        if (cursor_is_toggle()) {
-            // CW = ON, CCW = OFF (in-memory only; saved on Accept)
-            g_enabled[cursor_profile()] = (enc2_delta > 0);
-        } else {
-            open_profile_window(cursor_profile());
-        }
+    if (encoder_pressed) {
+        if (cursor_is_toggle()) g_enabled[cursor_profile()] = !g_enabled[cursor_profile()];
+        else open_profile_window(cursor_profile());
         update_widgets();
-        return UiAlarmProfilesAction::NONE;
     }
 
-    if (enc2_pressed) {
-        save_enabled_to_storage();
-        trigger_header_flash(true);
-        queue_action_after_flash(UiAlarmProfilesAction::ACCEPT);
-        return UiAlarmProfilesAction::NONE;
-    }
-
-    update_widgets();
     return UiAlarmProfilesAction::NONE;
 }

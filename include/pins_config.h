@@ -34,12 +34,10 @@
 // ── Light Sensor (LDR — ADC) ─────────────────────────────────────────────────
 #define PIN_LDR         15
 
-// ── Rotary Encoder 1 ─────────────────────────────────────────────────────────
-#define PIN_ENC1_A      40
-#define PIN_ENC1_B      39
-#define PIN_ENC1_BTN    44   // TX (IO43) — active LOW, internal pullup
-
-// ── Rotary Encoder 2 ─────────────────────────────────────────────────────────
-#define PIN_ENC2_A      2
-#define PIN_ENC2_B      1
-#define PIN_ENC2_BTN    43  // RX (IO44) — active LOW, internal pullup
+// ── Single rotary encoder + three buttons ─────────────────────────────────────
+// The encoder uses the former Encoder 2 channel; TX on the board is GPIO 43.
+#define PIN_ENCODER_A       2
+#define PIN_ENCODER_B       1
+#define PIN_ENCODER_BTN     43  // TX — active LOW, internal pullup
+#define PIN_BTN_CANCEL      39  // Left button — active LOW, internal pullup
+#define PIN_BTN_ACCEPT      40  // Right button — active LOW, internal pullup

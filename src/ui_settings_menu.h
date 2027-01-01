@@ -28,7 +28,7 @@ void settings_menu_open_main();
 void settings_menu_return_home();
 
 // Process input events for non-Home states.
-void settings_menu_handle_inputs(int32_t enc1_delta,
-                                 int32_t enc2_delta,
-                                 bool enc1_pressed,
-                                 bool enc2_pressed);
+void settings_menu_handle_inputs(int32_t encoder_delta,
+                                 bool encoder_pressed,
+                                 bool cancel_pressed,
+                                 bool accept_pressed);

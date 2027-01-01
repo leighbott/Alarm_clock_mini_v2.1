@@ -1,71 +1,49 @@
 #include "manager_input.h"
 #include "pins_config.h"
+
 #include <Arduino.h>
 #include <ESP32Encoder.h>
 
-// ── Encoder instances ─────────────────────────────────────────────────────────
-static ESP32Encoder enc1;
-static ESP32Encoder enc2;
+static ESP32Encoder encoder;
 
-// ── Button state tracking ─────────────────────────────────────────────────────
 struct ButtonState {
-    uint8_t  pin;
-    bool     last_raw;      // last debounced level
-    bool     pressed_flag;  // single-shot press flag (cleared on read)
-    bool     held;          // currently held
-    uint32_t press_time;    // millis() at last press edge
+    uint8_t pin;
+    bool last_raw;
+    bool pressed_flag;
+    bool held;
+    uint32_t press_time;
+    uint32_t pending_since_ms;
+    bool pending_level;
 };
 
-static ButtonState btn1 = { PIN_ENC1_BTN, true, false, false, 0 };
-static ButtonState btn2 = { PIN_ENC2_BTN, true, false, false, 0 };
-
-// ── LVGL indev data ───────────────────────────────────────────────────────────
-// Encoder 2 drives the LVGL navigation group (menus).
-// Encoder 1 is used directly (LED brightness on main screen) and also
-// navigates when in menus, so we register both but enc2 is the primary.
-
-static int32_t enc1_last = 0;
-static int32_t enc2_last = 0;
-
-static lv_indev_t *lv_indev_enc1 = nullptr;
-static lv_indev_t *lv_indev_enc2 = nullptr;
-
-// Per-encoder LVGL indev read callback data
-struct LvEncData {
-    ESP32Encoder *enc;
-    int32_t      *last_count;
-    ButtonState  *btn;
+static ButtonState buttons[INPUT_BUTTON_COUNT] = {
+    { PIN_ENCODER_BTN, true, false, false, 0, 0, false },
+    { PIN_BTN_CANCEL,  true, false, false, 0, 0, false },
+    { PIN_BTN_ACCEPT,  true, false, false, 0, 0, false },
 };
 
-static LvEncData lv_enc1_data = { &enc1, &enc1_last, &btn1 };
-static LvEncData lv_enc2_data = { &enc2, &enc2_last, &btn2 };
-
-// ── Debounce helper ───────────────────────────────────────────────────────────
 static constexpr uint32_t DEBOUNCE_MS = 20;
-static uint32_t g_pending_since_ms[2] = {0, 0};
-static bool g_pending_level[2] = {false, false};
+static constexpr int32_t ENCODER_DIRECTION = 1; // Change to -1 if physical rotation is reversed.
 
 static void update_button(ButtonState &b) {
-    const uint8_t idx = (&b == &btn1) ? 0 : 1;
-    bool raw = (digitalRead(b.pin) == LOW); // active LOW
+    const bool raw = (digitalRead(b.pin) == LOW); // active LOW
 
     if (raw == b.last_raw) {
-        g_pending_since_ms[idx] = 0;
+        b.pending_since_ms = 0;
         b.held = b.last_raw;
         return;
     }
 
-    if (g_pending_since_ms[idx] == 0 || g_pending_level[idx] != raw) {
-        g_pending_level[idx] = raw;
-        g_pending_since_ms[idx] = millis();
-        b.held = b.last_raw;
+    if (b.pending_since_ms == 0 || b.pending_level != raw) {
+        b.pending_level = raw;
+        b.pending_since_ms = millis();
         return;
     }
 
-    if ((uint32_t)(millis() - g_pending_since_ms[idx]) >= DEBOUNCE_MS) {
+    if ((uint32_t)(millis() - b.pending_since_ms) >= DEBOUNCE_MS) {
         b.last_raw = raw;
-        g_pending_since_ms[idx] = 0;
-        if (raw) { // press edge
+        b.pending_since_ms = 0;
+        if (raw) {
             b.pressed_flag = true;
             b.press_time = millis();
         }
@@ -74,73 +52,39 @@ static void update_button(ButtonState &b) {
     b.held = b.last_raw;
 }
 
-// ── LVGL encoder read callback ────────────────────────────────────────────────
-static void lv_enc_read_cb(lv_indev_t *indev, lv_indev_data_t *data) {
-    LvEncData *ed = (LvEncData *)lv_indev_get_user_data(indev);
-
-    // Divide by 2: half-quad mode gives 2 counts per physical detent
-    int32_t current = (int32_t)ed->enc->getCount() / 2;
-    data->enc_diff  = (int16_t)(current - *ed->last_count);
-    *ed->last_count = current;
-
-    data->state = ed->btn->held ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
-}
-
-// ── Public API ────────────────────────────────────────────────────────────────
 void input_manager_init() {
-    // Encoders — half-quad mode via PCNT
     ESP32Encoder::useInternalWeakPullResistors = puType::up;
-    enc1.attachHalfQuad(PIN_ENC1_B, PIN_ENC1_A);  // A/B swapped to correct direction
-    enc2.attachHalfQuad(PIN_ENC2_A, PIN_ENC2_B);
-    enc1.setCount(0);
-    enc2.setCount(0);
+    encoder.attachHalfQuad(PIN_ENCODER_A, PIN_ENCODER_B);
+    encoder.setCount(0);
 
-    // Buttons — active LOW, internal pullup
-    pinMode(PIN_ENC1_BTN, INPUT_PULLUP);
-    pinMode(PIN_ENC2_BTN, INPUT_PULLUP);
-
-    // LVGL indev — encoder type
-    lv_indev_enc1 = lv_indev_create();
-    lv_indev_set_type(lv_indev_enc1, LV_INDEV_TYPE_ENCODER);
-    lv_indev_set_read_cb(lv_indev_enc1, lv_enc_read_cb);
-    lv_indev_set_user_data(lv_indev_enc1, &lv_enc1_data);
-
-    lv_indev_enc2 = lv_indev_create();
-    lv_indev_set_type(lv_indev_enc2, LV_INDEV_TYPE_ENCODER);
-    lv_indev_set_read_cb(lv_indev_enc2, lv_enc_read_cb);
-    lv_indev_set_user_data(lv_indev_enc2, &lv_enc2_data);
+    for (ButtonState &button : buttons) {
+        pinMode(button.pin, INPUT_PULLUP);
+        const bool released = (digitalRead(button.pin) == HIGH);
+        button.last_raw = !released;
+        button.held = button.last_raw;
+    }
 }
 
 void input_manager_update() {
-    update_button(btn1);
-    update_button(btn2);
+    for (ButtonState &button : buttons) update_button(button);
 }
 
-int32_t input_manager_get_count(EncoderID id) {
-    // Divide by 2: half-quad mode gives 2 counts per physical detent
-    return (id == ENC1) ? (int32_t)enc1.getCount() / 2
-                        : (int32_t)enc2.getCount() / 2;
+int32_t input_manager_get_encoder_count() {
+    return ((int32_t)encoder.getCount() / 2) * ENCODER_DIRECTION;
 }
 
-bool input_manager_button_pressed(EncoderID id) {
-    ButtonState &b = (id == ENC1) ? btn1 : btn2;
-    if (b.pressed_flag) {
-        b.pressed_flag = false;
-        return true;
-    }
-    return false;
+bool input_manager_button_pressed(InputButton button) {
+    ButtonState &b = buttons[button];
+    if (!b.pressed_flag) return false;
+    b.pressed_flag = false;
+    return true;
 }
 
-bool input_manager_button_held(EncoderID id) {
-    return (id == ENC1) ? btn1.held : btn2.held;
+bool input_manager_button_held(InputButton button) {
+    return buttons[button].held;
 }
 
-uint32_t input_manager_button_hold_ms(EncoderID id) {
-    ButtonState &b = (id == ENC1) ? btn1 : btn2;
-    if (!b.held) return 0;
-    return (uint32_t)(millis() - b.press_time);
-}
-
-lv_indev_t *input_manager_get_indev(EncoderID id) {
-    return (id == ENC1) ? lv_indev_enc1 : lv_indev_enc2;
+uint32_t input_manager_button_hold_ms(InputButton button) {
+    const ButtonState &b = buttons[button];
+    return b.held ? (uint32_t)(millis() - b.press_time) : 0;
 }

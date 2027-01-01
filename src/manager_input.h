@@ -1,26 +1,21 @@
 #pragma once
 
-#include <lvgl.h>
+#include <stdint.h>
 
-// ── Encoder IDs ───────────────────────────────────────────────────────────────
-enum EncoderID { ENC1 = 0, ENC2 = 1 };
+enum InputButton : uint8_t {
+    INPUT_BUTTON_ENCODER = 0,
+    INPUT_BUTTON_CANCEL,
+    INPUT_BUTTON_ACCEPT,
+    INPUT_BUTTON_COUNT,
+};
 
 void input_manager_init();
-
-// Called every loop — reads encoder deltas and button states, feeds LVGL
 void input_manager_update();
 
-// Returns raw encoder count (for direct LED brightness use on main screen)
-int32_t input_manager_get_count(EncoderID id);
+// Half-quadrature counts divided to physical detents.
+int32_t input_manager_get_encoder_count();
 
-// Returns true the first time called after a button press (single-shot)
-bool input_manager_button_pressed(EncoderID id);
-
-// Returns true while the button is held
-bool input_manager_button_held(EncoderID id);
-
-// Returns hold duration in milliseconds while held, otherwise 0.
-uint32_t input_manager_button_hold_ms(EncoderID id);
-
-// Returns the raw LVGL indev handle (used to assign to groups in menus)
-lv_indev_t *input_manager_get_indev(EncoderID id);
+// Single-shot press event, cleared on read.
+bool input_manager_button_pressed(InputButton button);
+bool input_manager_button_held(InputButton button);
+uint32_t input_manager_button_hold_ms(InputButton button);

@@ -228,38 +228,29 @@ void settings_menu_return_home() {
     route_to_home();
 }
 
-void settings_menu_handle_inputs(int32_t enc1_delta,
-                                 int32_t enc2_delta,
-                                 bool enc1_pressed,
-                                 bool enc2_pressed) {
+void settings_menu_handle_inputs(int32_t encoder_delta,
+                                 bool encoder_pressed,
+                                 bool cancel_pressed,
+                                 bool accept_pressed) {
     switch (g_state) {
         case UiNavState::SETTINGS_MAIN: {
-            if (enc1_pressed) {
+            if (cancel_pressed || accept_pressed) {
                 route_to_home();
                 return;
             }
 
-            if (enc2_pressed) {
-                route_to_home();
-                return;
-            }
-
-            if (enc1_delta != 0) {
-                const int8_t direction = (enc1_delta > 0) ? 1 : -1;
-                int32_t steps = (enc1_delta > 0) ? enc1_delta : -enc1_delta;
+            if (encoder_delta != 0) {
+                const int8_t direction = (encoder_delta > 0) ? 1 : -1;
+                int32_t steps = (encoder_delta > 0) ? encoder_delta : -encoder_delta;
                 while (steps-- > 0) {
                     int16_t next = (int16_t)g_selected_row + direction;
                     if (next < 0) next = (int16_t)ROW_COUNT - 1;
                     if (next >= (int16_t)ROW_COUNT) next = 0;
                     g_selected_row = (uint8_t)next;
                 }
-                // Single, spaced-out detents get a brief smooth glide. Multi-step or
-                // rapid consecutive detents snap directly (LV_ANIM_OFF) so the list
-                // tracks the encoder 1:1 instead of restarting an ease-out chase and
-                // tripping LVGL's shortest-wrap direction guess on large jumps.
                 if (g_roller) {
                     const uint32_t now_ms = millis();
-                    const bool rapid = (enc1_delta > 1 || enc1_delta < -1) ||
+                    const bool rapid = (encoder_delta > 1 || encoder_delta < -1) ||
                                        (now_ms - g_last_row_move_ms < ROLLER_RAPID_MS);
                     g_last_row_move_ms = now_ms;
                     lv_roller_set_selected(g_roller, g_selected_row,
@@ -267,18 +258,14 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
                 }
             }
 
-            if (enc2_delta != 0) {
-                route_to_child(g_selected_row);
-            }
+            if (encoder_pressed) route_to_child(g_selected_row);
             return;
         }
 
+        // Child screens below keep their legacy handlers until their turn in the menu migration.
         case UiNavState::SETTINGS_NAP_TIMER: {
             const UiNapTimerAction action = ui_nap_timer_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, 0, cancel_pressed, encoder_pressed || accept_pressed);
             if (action == UiNapTimerAction::CANCEL) {
                 if (alarm_manager_is_nap_timer_active()) {
                     alarm_manager_cancel_nap_timer();
@@ -308,10 +295,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
         case UiNavState::SETTINGS_TIME_DATE: {
             const UiTimeDateAction action = ui_time_date_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, 0, cancel_pressed, encoder_pressed || accept_pressed);
             if (action == UiTimeDateAction::CANCEL) {
                 route_to_main_settings();
             } else if (action == UiTimeDateAction::ACCEPT) {
@@ -322,10 +306,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
         case UiNavState::SETTINGS_DISPLAY: {
             const UiDisplayAction action = ui_display_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, 0, cancel_pressed, encoder_pressed || accept_pressed);
             if (action == UiDisplayAction::CANCEL) {
                 route_to_main_settings();
             } else if (action == UiDisplayAction::ACCEPT) {
@@ -342,10 +323,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
         case UiNavState::SETTINGS_ALARM: {
             const UiAlarmAction action = ui_alarm_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, 0, cancel_pressed, encoder_pressed || accept_pressed);
             if (action == UiAlarmAction::CANCEL) {
                 route_to_main_settings();
             } else if (action == UiAlarmAction::ACCEPT) {
@@ -358,10 +336,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
         case UiNavState::SETTINGS_ALARM_PROFILES: {
             const UiAlarmProfilesAction action = ui_alarm_profiles_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, encoder_pressed, cancel_pressed, accept_pressed);
             if (action == UiAlarmProfilesAction::CANCEL || action == UiAlarmProfilesAction::ACCEPT) {
                 route_to_main_settings();
             }
@@ -370,10 +345,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
         case UiNavState::SETTINGS_LED_COLOR: {
             const UiLedColorAction action = ui_led_color_menu_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, 0, cancel_pressed, encoder_pressed || accept_pressed);
             if (action == UiLedColorAction::CANCEL || action == UiLedColorAction::ACCEPT) {
                 route_to_display();
             }
@@ -382,10 +354,7 @@ void settings_menu_handle_inputs(int32_t enc1_delta,
 
         case UiNavState::SETTINGS_HOME_PAGE: {
             const UiHomePageAction action = ui_home_page_menu_handle_inputs(
-                enc1_delta,
-                enc2_delta,
-                enc1_pressed,
-                enc2_pressed);
+                encoder_delta, 0, cancel_pressed, encoder_pressed || accept_pressed);
             if (action == UiHomePageAction::CANCEL || action == UiHomePageAction::ACCEPT) {
                 route_to_display();
             }

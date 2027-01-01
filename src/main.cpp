@@ -77,43 +77,74 @@ static uint8_t *lv_buf2 = nullptr;
 
 static uint32_t lv_tick_cb() { return (uint32_t)millis(); }
 
-static void adjust_home_led(bool front_led, int32_t delta) {
-    if (delta == 0) {
-        return;
-    }
+static constexpr int32_t HOME_LEVEL_MAX = 11;
+static constexpr int32_t HOME_PATH_LAST = 25; // 12 first levels + 3 dead detents + 11 second levels
+static bool home_back_first = true;
+static bool home_path_synced = false;
+static int32_t home_path_pos = 0;
+static uint32_t home_last_activity_ms = 0;
 
-    // Home-screen adjustments are transient (RAM/live LED state only) — never
-    // persisted to NVS, and never seeded from it. Base level comes from the
-    // live LED manager state (which always boots at 0/off).
-    const uint8_t current_brightness = front_led ? led_manager_get_front() : led_manager_get_back();
+static int32_t home_led_level(bool front_led) {
+    const uint8_t brightness = front_led ? led_manager_get_front() : led_manager_get_back();
+    return (int32_t)(((uint32_t)brightness * HOME_LEVEL_MAX + 127U) / 255U);
+}
+
+static void set_home_led_level(bool front_led, int32_t level) {
+    if (level < 0) level = 0;
+    if (level > HOME_LEVEL_MAX) level = HOME_LEVEL_MAX;
+    const uint8_t next = (uint8_t)((level * 255 + (HOME_LEVEL_MAX / 2)) / HOME_LEVEL_MAX);
     const bool was_enabled = front_led ? led_manager_is_front_on() : led_manager_is_back_on();
 
-    static constexpr int32_t LEVEL_COUNT = 12;
-    static constexpr int32_t LEVEL_MAX = LEVEL_COUNT - 1;
-
-    const int32_t current_level = (int32_t)(((uint32_t)current_brightness * LEVEL_MAX + 127U) / 255U);
-    int32_t next_level = current_level + delta;
-    if (next_level < 0) next_level = 0;
-    if (next_level > LEVEL_MAX) next_level = LEVEL_MAX;
-
-    const int32_t next = (int32_t)((next_level * 255 + (LEVEL_MAX / 2)) / LEVEL_MAX);
-
     if (front_led) {
-        led_manager_set_front((uint8_t)next);
-        if (next > 0 && !was_enabled) {
-            led_manager_toggle_front();
-        } else if (next == 0 && was_enabled) {
-            led_manager_toggle_front();
-        }
+        led_manager_set_front(next);
+        if ((next > 0) != was_enabled) led_manager_toggle_front();
     } else {
-        led_manager_set_back((uint8_t)next);
-        if (next > 0 && !was_enabled) {
-            led_manager_toggle_back();
-        } else if (next == 0 && was_enabled) {
-            led_manager_toggle_back();
+        led_manager_set_back(next);
+        if ((next > 0) != was_enabled) led_manager_toggle_back();
+    }
+}
+
+static void sync_home_path_position() {
+    home_path_pos = home_led_level(home_back_first); // first channel: rear normally, front when flipped
+    home_path_synced = true;
+}
+
+static void move_home_leds(int32_t delta) {
+    if (!home_path_synced) sync_home_path_position();
+    const bool first_is_back = home_back_first;
+
+    while (delta != 0) {
+        const int32_t step = (delta > 0) ? 1 : -1;
+        int32_t next_pos = home_path_pos + step;
+        if (next_pos < 0 || next_pos > HOME_PATH_LAST) break;
+
+        // Entering the second strip continues from its current level instead of resetting it.
+        if (step > 0 && home_path_pos < 15 && next_pos >= 15) {
+            const int32_t second_level = home_led_level(!first_is_back);
+            next_pos = 14 + second_level + 1;
+            if (next_pos > HOME_PATH_LAST) next_pos = HOME_PATH_LAST;
+        }
+
+        home_path_pos = next_pos;
+        delta -= step;
+
+        if (home_path_pos <= HOME_LEVEL_MAX) {
+            set_home_led_level(first_is_back, home_path_pos);
+        } else if (home_path_pos >= 15) {
+            set_home_led_level(!first_is_back, home_path_pos - 14);
         }
     }
 }
+
+static void flip_home_leds_and_order() {
+    const int32_t front_level = home_led_level(true);
+    const int32_t back_level = home_led_level(false);
+    set_home_led_level(true, back_level);
+    set_home_led_level(false, front_level);
+    home_back_first = !home_back_first;
+    sync_home_path_position();
+}
+
 
 
 void setup() {
@@ -239,32 +270,29 @@ void loop() {
     input_manager_update();
     audio_manager_loop();
 
-    static int32_t last_enc1 = 0;
-    static int32_t last_enc2 = 0;
+    static int32_t last_encoder_count = 0;
+    const int32_t encoder_count = input_manager_get_encoder_count();
+    const int32_t encoder_delta = encoder_count - last_encoder_count;
+    last_encoder_count = encoder_count;
 
-    const int32_t enc1_now = input_manager_get_count(ENC1);
-    const int32_t enc2_now = input_manager_get_count(ENC2);
-    const int32_t enc1_delta = enc1_now - last_enc1;
-    const int32_t enc2_delta = enc2_now - last_enc2;
-    last_enc1 = enc1_now;
-    last_enc2 = enc2_now;
+    const bool encoder_pressed = input_manager_button_pressed(INPUT_BUTTON_ENCODER);
+    const bool cancel_pressed = input_manager_button_pressed(INPUT_BUTTON_CANCEL);
+    const bool accept_pressed = input_manager_button_pressed(INPUT_BUTTON_ACCEPT);
+    const bool encoder_held = input_manager_button_held(INPUT_BUTTON_ENCODER);
+    const bool cancel_held = input_manager_button_held(INPUT_BUTTON_CANCEL);
+    const bool accept_held = input_manager_button_held(INPUT_BUTTON_ACCEPT);
+    const bool any_button_held = encoder_held || cancel_held || accept_held;
+    const bool user_input = (encoder_delta != 0) || encoder_pressed || cancel_pressed || accept_pressed ||
+                            any_button_held;
 
-    static bool hold_open_latched = false;
-    static bool hold_open_armed = false;
-    const bool enc1_held = input_manager_button_held(ENC1);
-    const bool enc2_held = input_manager_button_held(ENC2);
-    const bool enc1_pressed = input_manager_button_pressed(ENC1);
-    const bool enc2_pressed = input_manager_button_pressed(ENC2);
-    const bool user_input = (enc1_delta != 0) || (enc2_delta != 0) || enc1_pressed || enc2_pressed;
-    if (user_input) {
-        led_manager_note_user_input();
-    }
+    static bool home_hold_active = false;
+    static bool home_hold_consumed = false;
+    static bool was_home = false;
 
-    // Any encoder rotation during the post-dismiss fade hands control straight
-    // back to the user at the LED's current faded brightness.
-    if (enc1_delta != 0 || enc2_delta != 0) {
-        alarm_manager_cancel_dismiss_fade();
-    }
+    if (user_input) led_manager_note_user_input();
+
+    // Any encoder rotation during the post-dismiss fade hands control back to the user.
+    if (encoder_delta != 0) alarm_manager_cancel_dismiss_fade();
 
     static uint32_t last_alarm_check_ms = 0;
     if (millis() - last_alarm_check_ms >= 1000) {
@@ -273,13 +301,10 @@ void loop() {
     }
 
     if (alarm_manager_is_alarm_active() || alarm_manager_is_alarm_screen_visible()) {
-        // Disarm home-screen hold-to-open so dismissing the alarm (which may
-        // involve holding an encoder) can't immediately trigger a menu open
-        // once the alarm window closes. Requires releasing both encoders
-        // before hold-to-open can be armed again.
-        hold_open_armed = false;
-        hold_open_latched = true;
-        alarm_manager_update(enc1_held, enc2_held);
+        home_hold_active = false;
+        home_hold_consumed = false;
+        was_home = false;
+        alarm_manager_update(any_button_held, false);
         brightness_manager_update();
 #if AUDIO_DEBUG_TIMING
         debug_log_lv_task_handler();
@@ -291,40 +316,45 @@ void loop() {
     }
 
     if (settings_menu_is_home()) {
-        if (!hold_open_armed && !enc1_held && !enc2_held) {
-            hold_open_armed = true;
+        const uint32_t now_ms = millis();
+        if (!was_home) {
+            was_home = true;
+            home_path_synced = false;
+            home_last_activity_ms = now_ms;
+        }
+        if (user_input) brightness_manager_note_home_input();
+        if (encoder_delta != 0 || encoder_held || encoder_pressed) home_last_activity_ms = now_ms;
+        if ((uint32_t)(now_ms - home_last_activity_ms) >= 60000UL && !home_back_first) {
+            home_back_first = true;
+            sync_home_path_position();
         }
 
-        if (user_input) {
-            brightness_manager_note_home_input();
-        }
+        if (encoder_delta != 0) move_home_leds(encoder_delta);
 
-        if (enc1_delta != 0) {
-            adjust_home_led(true, enc1_delta);
-        }
-
-        if (enc2_delta != 0) {
-            adjust_home_led(false, enc2_delta);
-        }
-
-        const bool enc1_hold_ready = enc1_held && input_manager_button_hold_ms(ENC1) >= 500;
-        const bool enc2_hold_ready = enc2_held && input_manager_button_hold_ms(ENC2) >= 500;
-
-        if (hold_open_armed && !hold_open_latched && (enc1_hold_ready || enc2_hold_ready)) {
-            // Re-check alarm state at the action point to avoid opening menus
-            // during alarm state transitions where screen visibility can lag.
-            if (!alarm_manager_is_alarm_active() && !alarm_manager_is_alarm_screen_visible()) {
-                settings_menu_open_main();
+        // A short release flips levels/order; holding for 500 ms opens Settings instead.
+        if (encoder_held) {
+            if (!home_hold_active) {
+                home_hold_active = true;
+                home_hold_consumed = false;
             }
-            hold_open_latched = true;
-
+            if (!home_hold_consumed && input_manager_button_hold_ms(INPUT_BUTTON_ENCODER) >= 500) {
+                home_hold_consumed = true;
+                home_hold_active = false;
+                if (!alarm_manager_is_alarm_active() && !alarm_manager_is_alarm_screen_visible()) {
+                    settings_menu_open_main();
+                }
+            }
+        } else if (home_hold_active) {
+            if (!home_hold_consumed) flip_home_leds_and_order();
+            home_hold_active = false;
+            home_hold_consumed = false;
+            home_last_activity_ms = now_ms;
         }
     } else {
-        settings_menu_handle_inputs(
-            enc1_delta,
-            enc2_delta,
-            enc1_pressed,
-            enc2_pressed);
+        was_home = false;
+        home_hold_active = false;
+        home_hold_consumed = false;
+        settings_menu_handle_inputs(encoder_delta, encoder_pressed, cancel_pressed, accept_pressed);
     }
 
     if (tap_manager_update()) {
@@ -332,12 +362,8 @@ void loop() {
     }
 
     brightness_manager_update();
-    alarm_manager_update(enc1_held, enc2_held);
+    alarm_manager_update(any_button_held, false);
     led_manager_update();
-
-    if (hold_open_latched && !enc1_held && !enc2_held) {
-        hold_open_latched = false;
-    }
 
     static uint32_t last_sec = 0;
     if (settings_menu_is_home() && (millis() - last_sec >= 1000)) {
