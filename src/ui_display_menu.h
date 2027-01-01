@@ -23,6 +23,9 @@ enum class UiDisplayField : uint8_t {
     FRONT_LED,
     REAR_LED,
     AUTO_LED_OFF,
+    TAP_BOOST,
+    TAP_SENSITIVITY,
+    TAP_DEBOUNCE,
 };
 
 struct UiDisplayState {
@@ -33,6 +36,9 @@ struct UiDisplayState {
     uint16_t ldr_max_raw;
     uint16_t boost_duration_ms;
     uint16_t auto_led_off_min;
+    bool tap_boost_enabled;
+    uint8_t tap_sensitivity;
+    uint16_t tap_debounce_ms;
     UiDisplayField selected_field;
 };
 

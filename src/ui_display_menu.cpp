@@ -3,6 +3,7 @@
 #include "manager_brightness.h"
 #include "manager_led.h"
 #include "manager_storage.h"
+#include "manager_tap.h"
 
 #include <cstdio>
 
@@ -13,7 +14,7 @@ static constexpr int DISP_H = 142;
 static constexpr int HEADER_H = 34;
 static constexpr int CONTENT_Y = 36;
 static constexpr int CONTENT_H = DISP_H - CONTENT_Y;
-static constexpr uint8_t FIELD_COUNT = 10;
+static constexpr uint8_t FIELD_COUNT = 13;
 static constexpr uint8_t VISIBLE_COLS = 5;
 static constexpr uint8_t LEVEL_COUNT = (FIELD_COUNT + VISIBLE_COLS - 1) / VISIBLE_COLS;
 static constexpr int PAGE_DOT_W = 16;
@@ -64,7 +65,7 @@ static bool g_preview_active = false;
 
 static uint8_t g_window_start = 0;
 
-static UiDisplayState g_state = {false, 50, true, 78, 2500, 2000, 10, UiDisplayField::AUTO_BRIGHTNESS};
+static UiDisplayState g_state = {false, 50, true, 78, 2500, 2000, 10, true, 15, 200, UiDisplayField::AUTO_BRIGHTNESS};
 
 static void hide_header_flash() {
     if (g_header_cancel_bg) lv_obj_set_style_bg_opa(g_header_cancel_bg, LV_OPA_TRANSP, 0);
@@ -143,6 +144,10 @@ static void clamp_state() {
     if (g_state.ldr_max_raw > 4095) g_state.ldr_max_raw = 4095;
     if (g_state.boost_duration_ms < 500) g_state.boost_duration_ms = 500;
     if (g_state.boost_duration_ms > 10000) g_state.boost_duration_ms = 10000;
+    if (g_state.tap_sensitivity < 1) g_state.tap_sensitivity = 1;
+    if (g_state.tap_sensitivity > 20) g_state.tap_sensitivity = 20;
+    if (g_state.tap_debounce_ms < 50) g_state.tap_debounce_ms = 50;
+    if (g_state.tap_debounce_ms > 500) g_state.tap_debounce_ms = 500;
 
     // Boost may never sit below manual brightness; it follows manual upward if needed.
     if (g_state.boost_brightness_percent < g_state.manual_brightness_percent) {
@@ -153,7 +158,8 @@ static void clamp_state() {
 static const char *field_title(uint8_t idx) {
     static const char *titles[FIELD_COUNT] = {
         "Auto\nBrightness", "Min Auto\nBrightness", "Manual\nBrightness", "Display\nBoost", "Auto Br.\nThreshold", "Boost\nDuration",
-        "Home\nPage", "Front\nLED", "Rear\nLED", "Auto\nLED Off"
+        "Home\nPage", "Front\nLED", "Rear\nLED", "Auto\nLED Off",
+        "Tap to\nBoost", "Tap\nSensitivity", "Tap\nDebounce"
     };
     return titles[idx];
 }
@@ -317,6 +323,19 @@ static void update_widgets() {
                     }
                     break;
                 }
+                case UiDisplayField::TAP_BOOST:
+                    std::snprintf(value, sizeof(value), "%s", g_state.tap_boost_enabled ? "ON" : "OFF");
+                    lv_obj_set_style_bg_color(g_value_widgets[slot],
+                                              g_state.tap_boost_enabled ? lv_color_make(0x00, 0x9A, 0x3A)
+                                                                        : lv_color_make(0xB0, 0x20, 0x20),
+                                              LV_PART_MAIN);
+                    break;
+                case UiDisplayField::TAP_SENSITIVITY:
+                    std::snprintf(value, sizeof(value), "%u", (unsigned)g_state.tap_sensitivity);
+                    break;
+                case UiDisplayField::TAP_DEBOUNCE:
+                    std::snprintf(value, sizeof(value), "%u\nms", (unsigned)g_state.tap_debounce_ms);
+                    break;
                 default:
                     value[0] = '\0';
                     break;
@@ -339,7 +358,11 @@ static void save_state_to_storage() {
     settings.ldr_max_raw = (float)g_state.ldr_max_raw;
     settings.boost_duration_ms = g_state.boost_duration_ms;
     settings.auto_led_off_min = g_state.auto_led_off_min;
+    settings.tap_boost_enabled = g_state.tap_boost_enabled;
+    settings.tap_sensitivity = g_state.tap_sensitivity;
+    settings.tap_debounce_ms = g_state.tap_debounce_ms;
     storage_manager_save_display();
+    tap_manager_apply_settings();
 
     // LED colours are edited live in the LED colour submenu; persist what is currently applied.
     settings.led1_hue = led_manager_get_hue_front();
@@ -454,6 +477,27 @@ static void adjust_selected_field(int32_t delta) {
             if (next < 500) next = 500;
             if (next > 10000) next = 10000;
             g_state.boost_duration_ms = (uint16_t)next;
+            break;
+        }
+
+        case UiDisplayField::TAP_BOOST:
+            g_state.tap_boost_enabled = (delta > 0);
+            break;
+
+        case UiDisplayField::TAP_SENSITIVITY: {
+            int32_t next = (int32_t)g_state.tap_sensitivity + (delta > 0 ? (int32_t)magnitude : -(int32_t)magnitude);
+            if (next < 1) next = 1;
+            if (next > 20) next = 20;
+            g_state.tap_sensitivity = (uint8_t)next;
+            break;
+        }
+
+        case UiDisplayField::TAP_DEBOUNCE: {
+            int32_t next = (int32_t)g_state.tap_debounce_ms + ((delta > 0) ? (int32_t)(25 * magnitude)
+                                                                           : -(int32_t)(25 * magnitude));
+            if (next < 50) next = 50;
+            if (next > 500) next = 500;
+            g_state.tap_debounce_ms = (uint16_t)next;
             break;
         }
     }
@@ -674,6 +718,9 @@ void ui_display_on_enter() {
                                                                                                      : settings.ldr_max_raw));
     g_state.boost_duration_ms = settings.boost_duration_ms;
     g_state.auto_led_off_min = settings.auto_led_off_min;
+    g_state.tap_boost_enabled = settings.tap_boost_enabled;
+    g_state.tap_sensitivity = settings.tap_sensitivity;
+    g_state.tap_debounce_ms = settings.tap_debounce_ms;
     g_state.selected_field = UiDisplayField::AUTO_BRIGHTNESS;
 
     g_base_front_on = led_manager_is_front_on();

@@ -9,6 +9,7 @@
 #include "manager_led.h"
 #include "manager_audio.h"
 #include "manager_brightness.h"
+#include "manager_tap.h"
 #include "manager_alarm.h"
 #include "ui_main_screen.h"
 #include "ui_settings_menu.h"
@@ -188,6 +189,7 @@ void setup() {
     // 5. I2C peripherals
     rtc_manager_init();
     sensor_manager_init();
+    tap_manager_init();
 
     // 6. LEDs — always boot off; only hue/sat colours are restored from NVS
     {
@@ -323,6 +325,10 @@ void loop() {
             enc2_delta,
             enc1_pressed,
             enc2_pressed);
+    }
+
+    if (tap_manager_update()) {
+        brightness_manager_note_home_input();
     }
 
     brightness_manager_update();

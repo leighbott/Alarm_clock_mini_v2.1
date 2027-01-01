@@ -49,6 +49,9 @@ struct AppSettings {
     uint8_t  boost_brightness;       // 0–255
     float    ldr_max_raw;            // ADC scale ceiling for auto brightness mapping
     uint16_t boost_duration_ms;      // display boost hold duration, 500–5000 ms
+    bool     tap_boost_enabled;      // MPU6050 tap-to-boost enable
+    uint8_t  tap_sensitivity;        // 1–20, higher = more sensitive (smaller MOT_THR)
+    uint16_t tap_debounce_ms;        // minimum interval between tap triggers (50–500 ms)
 
     // LEDs (last known state — restored on boot)
     uint8_t  led_front_brightness;   // 0–255

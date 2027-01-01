@@ -99,6 +99,14 @@ void storage_manager_load_display() {
     if (settings.boost_duration_ms < 500) settings.boost_duration_ms = 500;
     if (settings.boost_duration_ms > 5000) settings.boost_duration_ms = 5000;
 
+    settings.tap_boost_enabled  = prefs.getBool  ("tap_boost_en", settings.tap_boost_enabled);
+    settings.tap_sensitivity    = prefs.getUChar ("tap_sens",     settings.tap_sensitivity);
+    settings.tap_debounce_ms    = prefs.getUShort("tap_deb_ms",   settings.tap_debounce_ms);
+    if (settings.tap_sensitivity < 1) settings.tap_sensitivity = 1;
+    if (settings.tap_sensitivity > 20) settings.tap_sensitivity = 20;
+    if (settings.tap_debounce_ms < 50) settings.tap_debounce_ms = 50;
+    if (settings.tap_debounce_ms > 500) settings.tap_debounce_ms = 500;
+
     settings.auto_led_off_min   = prefs.getUShort("led_auto_off", settings.auto_led_off_min);
     const uint16_t value = settings.auto_led_off_min;
     if ((value != 1 && value < 10) || value > 360 ||
@@ -115,6 +123,9 @@ static void save_display() {
     prefs.putUChar("boost_br",   settings.boost_brightness);
     prefs.putFloat("ldr_max_raw", settings.ldr_max_raw);
     prefs.putUShort("boost_dur", settings.boost_duration_ms);
+    prefs.putBool  ("tap_boost_en", settings.tap_boost_enabled);
+    prefs.putUChar ("tap_sens",    settings.tap_sensitivity);
+    prefs.putUShort("tap_deb_ms",  settings.tap_debounce_ms);
     prefs.putUShort("led_auto_off", settings.auto_led_off_min);
 }
 
@@ -236,6 +247,9 @@ void storage_manager_init() {
     settings.boost_brightness     = 200;
     settings.ldr_max_raw          = 2500.0f;
     settings.boost_duration_ms    = 2000;
+    settings.tap_boost_enabled    = true;
+    settings.tap_sensitivity      = 15;
+    settings.tap_debounce_ms      = 200;
     settings.led_front_brightness = 128;
     settings.led_back_brightness  = 128;
     settings.led_front_enabled    = false;
